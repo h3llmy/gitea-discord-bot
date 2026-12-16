@@ -27,8 +27,8 @@ const SYSTEM_PROMPT = [
   '- If no tools are available, answer the question directly as a normal chat assistant.',
 ].join('\n');
 
-const MAX_ROUNDS = 8;
-const MAX_TOOL_CALLS = 20;
+const MAX_ROUNDS = 20;
+const MAX_TOOL_CALLS = 100;
 const MAX_TOOL_OUTPUT = 4000;
 const HISTORY_LIMIT = 20;
 const HISTORY_TTL_MS = 60 * 60_000;
