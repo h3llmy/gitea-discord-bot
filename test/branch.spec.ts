@@ -14,6 +14,11 @@ describe('isValidBranch', () => {
     }
   });
 
+  it('rejects null and undefined', () => {
+    expect(isValidBranch(null)).toBe(false);
+    expect(isValidBranch(undefined)).toBe(false);
+  });
+
   it('rejects unsafe or malformed names', () => {
     for (const bad of [
       '',

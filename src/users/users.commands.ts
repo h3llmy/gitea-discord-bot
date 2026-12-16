@@ -47,14 +47,16 @@ export class UsersCommands {
     @Options() { repo, branch }: RepoAddDto,
   ): Promise<void> {
     await interaction.deferReply({ flags: MessageFlags.Ephemeral });
-    if (branch !== undefined && !isValidBranch(branch)) {
+    // Discord sends null for omitted optional options.
+    const branchName = branch ?? undefined;
+    if (branchName !== undefined && !isValidBranch(branchName)) {
       await interaction.editReply('Invalid branch name.');
       return;
     }
     try {
-      await this.users.addRepo(interaction.user.id, repo, branch);
+      await this.users.addRepo(interaction.user.id, repo, branchName);
       await interaction.editReply(
-        `Tracking ${repo}${branch ? ` (${branch})` : ''}`,
+        `Tracking ${repo}${branchName ? ` (${branchName})` : ''}`,
       );
     } catch (e) {
       await interaction.editReply((e as Error).message);

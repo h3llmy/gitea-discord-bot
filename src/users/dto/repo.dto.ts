@@ -5,7 +5,10 @@ export class RepoDto {
   public readonly repo!: string;
 }
 
-export class RepoAddDto extends RepoDto {
+export class RepoAddDto {
+  @StringOption({ name: 'repo', description: 'owner/name', required: true })
+  public readonly repo!: string;
+
   @StringOption({
     name: 'branch',
     description: 'Branch to report on (default: repo default branch)',

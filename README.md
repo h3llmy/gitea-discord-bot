@@ -32,8 +32,16 @@ SQLite lives in named volume `bot-data`. Stop with `docker compose down`.
 | `REPORT_TZ` | no | Timezone for day boundaries, default `UTC` |
 | `DB_PATH` | no | SQLite path, default `data/bot.sqlite` |
 | `ENCRYPTION_KEY` | yes | 64 hex chars. Generate: `openssl rand -hex 32` |
+| `WEBHOOK_PORT` | no | HTTP port for the Notion webhook, default `3000` |
+| `NOTION_WEBHOOK_SECRET` | no | Notion verification token. When set, requests must carry a valid `X-Notion-Signature` |
+| `NOTION_DIGEST_CRON` | no | Weekly digest schedule, default `0 8 * * 1` (Monday 08:00) |
+| `SMTP_HOST` / `SMTP_PORT` | for digest | SMTP server, port defaults to `587` |
+| `SMTP_USER` / `SMTP_PASS` | no | SMTP credentials, omit for unauthenticated servers |
+| `SMTP_SECURE` | no | `true` for implicit TLS (usually port 465), default `false` |
+| `MAIL_FROM` | for digest | From address of the digest email |
 
 Note: `REPORT_CHANNEL_ID` only needed for the scheduled daily report; `/report` works without it.
+`NOTION_TOKEN` is reserved for future Notion API use; the webhook digest does not need it.
 
 ## Commands
 
@@ -86,6 +94,65 @@ commits of open pull request branches are included too and tagged with their bra
 Cron job runs `sendDaily()` per `REPORT_CRON` in `REPORT_TZ`, reports yesterday, posts to
 `REPORT_CHANNEL_ID`, fan-outs over all registered users.
 
+## Notion weekly digest
+
+Notion automations push tickets to the bot, which stores them and emails one grouped digest
+every Monday.
+
+**Webhook URL** to configure in Notion: `http://<host>:<WEBHOOK_PORT>/webhooks/notion`
+(`POST`). The app runs the Discord gateway and the HTTP listener together.
+
+Recommended automation payload (all fields except `id` are optional, but only a flat or
+Notion-property shape is understood):
+
+```json
+{
+  "id": "notion-page-id",
+  "project": "MLS",
+  "title": "Fix login",
+  "status": "Open",
+  "assignee": "Helmi",
+  "url": "https://notion.so/...",
+  "updated_at": "2026-12-10T09:00:00Z"
+}
+```
+
+Native Notion page events are also parsed (`entity.id`, `data.properties` with `title`,
+`rich_text`, `select`, `status`, `people` properties). Events for the same page id update the
+existing row instead of creating duplicates, so Notion retries are safe.
+
+On first setup Notion sends a `verification_token`; the bot logs it. Put it in
+`NOTION_WEBHOOK_SECRET` to enforce signature verification.
+
+To test locally against a running bot: `./scripts/test-notion-webhook.sh`
+(pass a URL to override `http://localhost:3000/webhooks/notion`; set
+`NOTION_WEBHOOK_SECRET` to include valid signatures).
+
+To populate a digest email with dummy tickets: `bun run seed:notion`. It writes 11 tickets
+into the previous Monday-Sunday window in `DB_PATH`, so the next cron run has content to send.
+
+**Schedule:** `NOTION_DIGEST_CRON` in `REPORT_TZ` (default Monday 08:00). The digest covers the
+previous Monday 00:00 through Sunday 23:59, grouped by project and then status, and is sent to
+every receiver configured with `/notion receiver-add`.
+
+### `/notion receiver-add <email>`
+
+Add a digest receiver for this Discord server (requires Manage Server). A server can have
+several receivers; each address gets the digest once even if configured in several servers.
+Ephemeral reply.
+
+### `/notion receiver-remove <email>`
+
+Remove one receiver from this server (requires Manage Server).
+
+### `/notion receiver-list`
+
+List the receivers configured for this server.
+
+### `/notion receiver-clear`
+
+Remove all receivers from this server (requires Manage Server).
+
 ## Scripts
 
 ```bash
@@ -103,6 +170,8 @@ src/
   users/   Discord user <-> Gitea account, encrypted token storage (SQLite via TypeORM)
   gitea/   Gitea API client, time-window filtering
   report/  report command, embeds, cron
+  notion/  Notion webhook receiver, ticket storage, weekly email digest, receiver commands
+  shared/  timezone/date helpers, crypto, email
 ```
 
 Day math: input `DD-MM-YYYY` parses to internal ISO `YYYY-MM-DD`; windows computed from

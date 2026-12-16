@@ -2,7 +2,7 @@ import { Inject, Injectable, UseInterceptors } from '@nestjs/common';
 import { Context, Options, SlashCommand } from 'necord';
 import type { SlashCommandContext } from 'necord';
 import { ReportService } from './report.service.js';
-import type { IReportService } from './report.types.js';
+import type { IReportService, RepoDayActivity } from './report.types.js';
 import { UsersService } from '../users/users.service.js';
 import type { IUsersService } from '../users/users.types.js';
 import { ReportDto } from './dto/report.dto.js';
@@ -27,7 +27,9 @@ export class ReportCommands {
     @Options() { date, from, to, repo, branch }: ReportDto,
   ): Promise<void> {
     await interaction.deferReply();
-    if (branch !== undefined && !isValidBranch(branch)) {
+    // Discord sends null for omitted optional options.
+    const branchName = branch ?? undefined;
+    if (branchName !== undefined && !isValidBranch(branchName)) {
       await interaction.editReply('Invalid branch name.');
       return;
     }
@@ -55,20 +57,26 @@ export class ReportCommands {
       await interaction.editReply('Repo not tracked. Use /gitea list.');
       return;
     }
-    const out = await this.report.collectRange(
-      days,
-      repos,
-      user.giteaToken,
-      user.giteaLogin,
-      { branch },
-    );
+    let out: RepoDayActivity[];
+    try {
+      out = await this.report.collectRange(
+        days,
+        repos,
+        user.giteaToken,
+        user.giteaLogin,
+        { branch: branchName },
+      );
+    } catch (e) {
+      await interaction.editReply((e as Error).message);
+      return;
+    }
     if (out.length === 0) {
       const label =
         days.length === 1
           ? `Daily ${ReportService.formatDay(days[0])}`
           : `Daily ${ReportService.formatDay(days[0])} – ${ReportService.formatDay(days[days.length - 1])}`;
       await interaction.editReply(
-        `${label}: no activity${branch ? ` on ${branch}` : ''}.`,
+        `${label}: no activity${branchName ? ` on ${branchName}` : ''}.`,
       );
       return;
     }

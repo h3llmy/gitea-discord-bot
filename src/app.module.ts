@@ -6,11 +6,10 @@ import { NecordModule } from 'necord';
 import { AppUpdate } from './app.update.js';
 import { GiteaModule } from './gitea/gitea.module.js';
 import { HelpModule } from './help/help.module.js';
+import { NotionModule } from './notion/notion.module.js';
 import { ReportModule } from './report/report.module.js';
 import { UsersModule } from './users/users.module.js';
 import { ScheduleModule } from '@nestjs/schedule';
-import { UserEntity } from './users/user.entity.js';
-import { UserRepoEntity } from './users/user-repo.entity.js';
 
 @Module({
   imports: [
@@ -21,7 +20,7 @@ import { UserRepoEntity } from './users/user-repo.entity.js';
       useFactory: (config: ConfigService) => ({
         type: 'better-sqlite3' as const,
         database: config.get<string>('DB_PATH') ?? 'data/bot.sqlite',
-        entities: [UserEntity, UserRepoEntity],
+        entities: [import.meta.dirname + '/**/*.entity.{js,ts}'],
         synchronize: true,
       }),
       inject: [ConfigService],
@@ -34,6 +33,7 @@ import { UserRepoEntity } from './users/user-repo.entity.js';
     }),
     GiteaModule,
     HelpModule,
+    NotionModule,
     ReportModule,
     UsersModule,
     ScheduleModule.forRoot(),

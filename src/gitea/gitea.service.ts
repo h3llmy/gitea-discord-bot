@@ -1,4 +1,9 @@
-import { Injectable, InternalServerErrorException } from '@nestjs/common';
+import {
+  ForbiddenException,
+  Injectable,
+  InternalServerErrorException,
+  UnauthorizedException,
+} from '@nestjs/common';
 import { HttpService } from '@nestjs/axios';
 import { firstValueFrom } from 'rxjs';
 import { AxiosError } from 'axios';
@@ -29,16 +34,29 @@ export class GiteaService implements IGiteaService {
     return data;
   }
 
+  private toGiteaError(path: string, err: unknown): Error {
+    if (err instanceof AxiosError) {
+      const status = err.response?.status;
+      if (status === 401) {
+        return new UnauthorizedException(
+          'Gitea rejected the access token. Re-link your account with /gitea connect.',
+        );
+      }
+      if (status === 403) {
+        return new ForbiddenException(
+          `Gitea denied access to ${path} (403). Check the token scopes or repo access.`,
+        );
+      }
+      return new InternalServerErrorException(`Gitea ${status} on ${path}`);
+    }
+    return new InternalServerErrorException(`Gitea request failed on ${path}`);
+  }
+
   private async get<T>(path: string, token: string): Promise<T> {
     try {
       return await this.fetch<T>(path, token);
     } catch (err) {
-      if (err instanceof AxiosError) {
-        throw new InternalServerErrorException(
-          `Gitea ${err.response?.status} on ${path}`,
-        );
-      }
-      throw new InternalServerErrorException(`Gitea request failed on ${path}`);
+      throw this.toGiteaError(path, err);
     }
   }
 
@@ -54,9 +72,8 @@ export class GiteaService implements IGiteaService {
         const status = err.response?.status;
         if (status !== undefined && MISSING_STATUSES.has(status))
           return undefined;
-        throw new InternalServerErrorException(`Gitea ${status} on ${path}`);
       }
-      throw new InternalServerErrorException(`Gitea request failed on ${path}`);
+      throw this.toGiteaError(path, err);
     }
   }
 

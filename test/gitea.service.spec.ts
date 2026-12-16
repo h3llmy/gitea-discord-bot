@@ -80,6 +80,20 @@ describe('listCommits', () => {
     expect(out.map((c) => c.sha)).toEqual(['a']);
   });
 
+  it('maps a rejected token to an actionable auth error', async () => {
+    const { svc } = makeService([axiosError(401)]);
+    await expect(svc.listOpenPulls('owner/repo', 'bad')).rejects.toThrow(
+      /gitea connect/i,
+    );
+  });
+
+  it('maps forbidden access to a 403 error', async () => {
+    const { svc } = makeService([axiosError(403)]);
+    await expect(svc.listOpenPulls('owner/repo', 'tok')).rejects.toThrow(
+      /denied access/i,
+    );
+  });
+
   it('returns empty for a missing ref in optional mode', async () => {
     const { svc } = makeService([axiosError(404)]);
     await expect(
