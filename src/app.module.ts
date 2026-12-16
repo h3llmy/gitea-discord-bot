@@ -6,6 +6,7 @@ import { NecordModule } from 'necord';
 import { AppUpdate } from './app.update.js';
 import { GiteaModule } from './gitea/gitea.module.js';
 import { HelpModule } from './help/help.module.js';
+import { McpModule } from './mcp/mcp.module.js';
 import { NotionModule } from './notion/notion.module.js';
 import { ReportModule } from './report/report.module.js';
 import { UsersModule } from './users/users.module.js';
@@ -33,6 +34,7 @@ import { ScheduleModule } from '@nestjs/schedule';
     }),
     GiteaModule,
     HelpModule,
+    McpModule,
     NotionModule,
     ReportModule,
     UsersModule,

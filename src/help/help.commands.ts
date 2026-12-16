@@ -1,10 +1,12 @@
-import { Injectable } from '@nestjs/common';
+import { Injectable, Logger } from '@nestjs/common';
 import { Context, SlashCommand } from 'necord';
 import type { SlashCommandContext } from 'necord';
 import { EmbedBuilder, MessageFlags } from 'discord.js';
 
 @Injectable()
 export class HelpCommands {
+  private readonly logger = new Logger(HelpCommands.name);
+
   @SlashCommand({
     name: 'help',
     description: 'Show bot command reference',
@@ -12,6 +14,7 @@ export class HelpCommands {
   public async onHelp(
     @Context() [interaction]: SlashCommandContext,
   ): Promise<void> {
+    this.logger.debug(`/help invoked by ${interaction.user.id}`);
     const embed = new EmbedBuilder().setTitle('MLS Bot Commands').addFields(
       {
         name: 'Gitea setup',
@@ -38,6 +41,18 @@ export class HelpCommands {
           '- /notion receiver-remove `email` — remove a receiver',
           '- /notion receiver-list — list the configured receivers',
           '- /notion receiver-clear — remove all receivers',
+        ].join('\n'),
+      },
+      {
+        name: 'MCP assistant',
+        value: [
+          '- /mcp server-add `name` `transport` `[command]` `[args]` `[url]` `[env]` `[headers]` — register an MCP server',
+          '- /mcp server-remove `name` — remove an MCP server',
+          '- /mcp server-list — list configured MCP servers',
+          '- /mcp server-toggle `name` — enable or disable a server',
+          '- /mcp tools `server` — list the tools a server exposes',
+          '- /mcp ask `prompt` `[server]` — ask the AI assistant to use MCP tools',
+          '- /mcp reset — forget the conversation in this channel',
         ].join('\n'),
       },
       {

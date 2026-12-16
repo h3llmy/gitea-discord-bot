@@ -68,8 +68,9 @@ export class NotionDigestCron implements OnModuleInit {
     try {
       this.logger.log('Starting weekly digest...');
       await this.digest.sendWeekly();
+      this.logger.log('Weekly digest finished');
     } catch (err) {
-      this.logger.error(err);
+      this.logger.error('Weekly digest failed', err);
     }
   }
 }

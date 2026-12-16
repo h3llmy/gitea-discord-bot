@@ -26,9 +26,11 @@ export class ReportCron {
       return;
     }
     try {
+      this.logger.log('Running scheduled daily report');
       await this.report.sendDaily();
+      this.logger.log('Scheduled daily report finished');
     } catch (err) {
-      this.logger.error(err);
+      this.logger.error('Scheduled daily report failed', err);
     }
   }
 }

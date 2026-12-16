@@ -1,4 +1,4 @@
-import { Inject, Injectable } from '@nestjs/common';
+import { Inject, Injectable, Logger } from '@nestjs/common';
 import {
   Context,
   createCommandGroupDecorator,
@@ -21,6 +21,8 @@ export const NotionCommandDecorator = createCommandGroupDecorator({
 @NotionCommandDecorator()
 @Injectable()
 export class NotionCommands {
+  private readonly logger = new Logger(NotionCommands.name);
+
   public constructor(
     @Inject(NotionSettingsService)
     private readonly settings: INotionSettingsService,
@@ -41,6 +43,9 @@ export class NotionCommands {
       return;
     }
     if (!interaction.memberPermissions?.has(PermissionFlagsBits.ManageGuild)) {
+      this.logger.warn(
+        `/notion receiver-add denied for ${interaction.user.id} in guild ${guildId}: missing Manage Server`,
+      );
       await interaction.editReply(
         'You need the Manage Server permission to do this.',
       );
@@ -48,10 +53,16 @@ export class NotionCommands {
     }
     const normalized = email.trim().toLowerCase();
     if (!EMAIL_PATTERN.test(normalized)) {
+      this.logger.warn(
+        `/notion receiver-add by ${interaction.user.id} rejected invalid email "${email}"`,
+      );
       await interaction.editReply('Invalid email address.');
       return;
     }
     const added = await this.settings.addReceiver(guildId, normalized);
+    this.logger.log(
+      `/notion receiver-add by ${interaction.user.id}: ${normalized} ${added ? 'added' : 'already present'} (guild ${guildId})`,
+    );
     await interaction.editReply(
       added
         ? `Added ${normalized} to the weekly Notion digest receivers.`
@@ -74,12 +85,18 @@ export class NotionCommands {
       return;
     }
     if (!interaction.memberPermissions?.has(PermissionFlagsBits.ManageGuild)) {
+      this.logger.warn(
+        `/notion receiver-remove denied for ${interaction.user.id} in guild ${guildId}: missing Manage Server`,
+      );
       await interaction.editReply(
         'You need the Manage Server permission to do this.',
       );
       return;
     }
     const removed = await this.settings.removeReceiver(guildId, email);
+    this.logger.log(
+      `/notion receiver-remove by ${interaction.user.id}: ${email.trim().toLowerCase()} ${removed ? 'removed' : 'not found'} (guild ${guildId})`,
+    );
     await interaction.editReply(
       removed
         ? `Removed ${email.trim().toLowerCase()} from the weekly Notion digest receivers.`
@@ -102,6 +119,9 @@ export class NotionCommands {
     const receivers = await this.settings.listGuildReceivers(
       interaction.guildId,
     );
+    this.logger.debug(
+      `/notion receiver-list by ${interaction.user.id}: ${receivers.length} receiver(s)`,
+    );
     await interaction.editReply(
       receivers.length > 0
         ? `Weekly Notion digest receivers:\n- ${receivers.join('\n- ')}`
@@ -123,12 +143,18 @@ export class NotionCommands {
       return;
     }
     if (!interaction.memberPermissions?.has(PermissionFlagsBits.ManageGuild)) {
+      this.logger.warn(
+        `/notion receiver-clear denied for ${interaction.user.id} in guild ${guildId}: missing Manage Server`,
+      );
       await interaction.editReply(
         'You need the Manage Server permission to do this.',
       );
       return;
     }
     const removed = await this.settings.clearReceivers(guildId);
+    this.logger.log(
+      `/notion receiver-clear by ${interaction.user.id}: ${removed} receiver(s) removed (guild ${guildId})`,
+    );
     await interaction.editReply(
       removed > 0
         ? `Removed ${removed} receiver(s).`

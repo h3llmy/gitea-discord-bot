@@ -23,6 +23,7 @@
     "test:e2e": "bunx --bun vitest run --config ./vitest.config.e2e.ts"
   },
   "dependencies": {
+    "@modelcontextprotocol/sdk": "^1.32.2",
     "@nestjs/axios": "^12.0.0",
     "@nestjs/common": "^12.0.1",
     "@nestjs/config": "^12.0.1",
