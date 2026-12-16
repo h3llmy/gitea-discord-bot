@@ -27,7 +27,6 @@ SQLite lives in named volume `bot-data`. Stop with `docker compose down`.
 | --- | --- | --- |
 | `DISCORD_TOKEN` | yes | Bot token from Discord Developer Portal |
 | `GITEA_BASE_URL` | yes | e.g. `https://gitea.example.com` |
-| `REPORT_CHANNEL_ID` | for daily posts | Channel to post auto reports into |
 | `REPORT_CRON` | no | Cron schedule, default `0 8 * * *` |
 | `REPORT_TZ` | no | Timezone for day boundaries, default `UTC` |
 | `DB_PATH` | no | SQLite path, default `data/bot.sqlite` |
@@ -40,7 +39,8 @@ SQLite lives in named volume `bot-data`. Stop with `docker compose down`.
 | `SMTP_SECURE` | no | `true` for implicit TLS (usually port 465), default `false` |
 | `MAIL_FROM` | for digest | From address of the digest email |
 
-Note: `REPORT_CHANNEL_ID` only needed for the scheduled daily report; `/report` works without it.
+Note: the daily report channel is configured in Discord with
+`/report-config channel-set`, not through `.env`.
 `NOTION_TOKEN` is reserved for future Notion API use; the webhook digest does not need it.
 
 ## Commands
@@ -89,10 +89,25 @@ Commits are listed with sha, subject and author. Commits are dated by committer 
 branch merged later still shows up on the day it was committed. When no branch is pinned, the
 commits of open pull request branches are included too and tagged with their branch.
 
+### `/report-config channel-set <channel>`
+
+Set the text channel that receives the scheduled daily report (requires Manage Server).
+Each Discord server can configure its own channel; the setting is stored in SQLite.
+
+### `/report-config channel-show`
+
+Show the daily report channel configured for this server.
+
+### `/report-config channel-clear`
+
+Remove the daily report channel for this server (requires Manage Server).
+
 ## Daily report
 
-Cron job runs `sendDaily()` per `REPORT_CRON` in `REPORT_TZ`, reports yesterday, posts to
-`REPORT_CHANNEL_ID`, fan-outs over all registered users.
+Cron job runs `sendDaily()` per `REPORT_CRON` in `REPORT_TZ`, reports yesterday, and fan-outs
+over all registered users. Reports are posted to every channel configured with
+`/report-config channel-set`. Without a configured channel the run is skipped with an error
+in the logs.
 
 ## Notion weekly digest
 

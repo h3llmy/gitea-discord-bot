@@ -26,6 +26,14 @@ export interface ReportOptions {
   branch?: string;
 }
 
+export interface IReportSettingsService {
+  setChannel(guildId: string, channelId: string): Promise<void>;
+  getChannel(guildId: string): Promise<string | undefined>;
+  clearChannel(guildId: string): Promise<boolean>;
+  /** All configured channel ids, deduplicated across guilds. */
+  listChannels(): Promise<string[]>;
+}
+
 export interface IReportService {
   collectDay(
     day: string,

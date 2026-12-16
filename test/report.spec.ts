@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
-import type { Client } from 'discord.js';
+import { ChannelType, type Client } from 'discord.js';
 import { ReportService } from '../src/report/report.service.js';
 import type { RepoDayActivity } from '../src/report/report.types.js';
 import type {
@@ -273,6 +273,61 @@ describe('buildEmbed', () => {
     expect(mergedField?.value).toBe('- #2 merged pr (feature/x → main)');
   });
 
+  it('links PRs, issues and commits when html_url is available', () => {
+    const a: RepoDayActivity = {
+      repo: 'owner/repo',
+      day: '2026-10-11',
+      login: 'alice',
+      commits: [
+        {
+          sha: 'abc1234',
+          created: '2026-10-11T01:00:00Z',
+          html_url: 'https://gitea.example/owner/repo/commit/abc1234',
+          commit: { message: 'fix login', author: { name: 'alice' } },
+        },
+      ],
+      pulls: [
+        {
+          number: 1,
+          title: 'open pr',
+          html_url: 'https://gitea.example/owner/repo/pulls/1',
+          state: 'open',
+          merged: false,
+          draft: false,
+          created_at: '2026-10-11T01:00:00Z',
+          closed_at: null,
+          merged_at: null,
+          user: { login: 'alice' },
+          base: { ref: 'main', label: 'main' },
+          head: { ref: 'feature/open', label: 'feature/open' },
+        },
+      ],
+      issues: [
+        {
+          number: 7,
+          title: 'bug',
+          html_url: 'https://gitea.example/owner/repo/issues/7',
+          state: 'open',
+          created_at: '2026-10-11T04:00:00Z',
+          closed_at: null,
+          user: { login: 'carol' },
+        },
+      ],
+    };
+    const json = ReportService.buildEmbed(a).toJSON();
+    const value = (name: string) =>
+      (json.fields ?? []).find((f) => f.name.startsWith(name))?.value;
+    expect(value('Commits')).toBe(
+      '- [abc1234](https://gitea.example/owner/repo/commit/abc1234) fix login — alice',
+    );
+    expect(value('PRs opened')).toBe(
+      '- [#1](https://gitea.example/owner/repo/pulls/1) open pr',
+    );
+    expect(value('Issues opened')).toBe(
+      '- [#7](https://gitea.example/owner/repo/issues/7) bug',
+    );
+  });
+
   it('lists all items as bullets instead of +N more', () => {
     const a: RepoDayActivity = {
       repo: 'owner/repo',
@@ -365,6 +420,19 @@ describe('commitLine', () => {
     ).toBe('abcdef1 (no message) — ?');
   });
 
+  it('links the sha when html_url is available', () => {
+    expect(
+      ReportService.commitLine({
+        sha: 'abcdef1234',
+        created: '2026-10-11T01:00:00Z',
+        html_url: 'https://gitea.example/owner/repo/commit/abcdef1234',
+        commit: { message: 'fix login', author: { name: 'alice' } },
+      }),
+    ).toBe(
+      '[abcdef1](https://gitea.example/owner/repo/commit/abcdef1234) fix login — alice',
+    );
+  });
+
   it('tags commits found on another branch', () => {
     expect(
       ReportService.commitLine({
@@ -416,7 +484,12 @@ describe('collectDay', () => {
       listPulls: async () => [],
       listIssuesOnly: async () => [],
     };
-    return new ReportService(null as unknown as Client, gitea, null as never);
+    return new ReportService(null as unknown as Client, gitea, null as never, {
+      setChannel: async () => undefined,
+      getChannel: async () => undefined,
+      clearChannel: async () => false,
+      listChannels: async () => [],
+    });
   }
 
   it('adds open pull request branches and deduplicates by sha', async () => {
@@ -481,5 +554,48 @@ describe('collectDay', () => {
       ref: 'develop',
       optional: true,
     });
+  });
+});
+
+describe('sendDaily', () => {
+  const gitea: IGiteaService = {
+    listCommits: async () => [],
+    listOpenPulls: async () => [],
+    listPulls: async () => [],
+    listIssuesOnly: async () => [],
+  };
+  const users = { listAllUsers: async () => [] };
+
+  it('throws when no channel is configured', async () => {
+    const svc = new ReportService(
+      null as unknown as Client,
+      gitea,
+      users as never,
+      { listChannels: async () => [] } as never,
+    );
+    await expect(svc.sendDaily(new Date())).rejects.toThrow(/report-config/);
+  });
+
+  it('posts to every configured channel', async () => {
+    const sent = new Map<string, unknown[]>();
+    const client = {
+      channels: {
+        fetch: async (id: string) => ({
+          id,
+          type: ChannelType.GuildText,
+          send: async (message: unknown) => {
+            sent.set(id, [...(sent.get(id) ?? []), message]);
+          },
+        }),
+      },
+    } as unknown as Client;
+    const svc = new ReportService(client, gitea, users as never, {
+      listChannels: async () => ['100', '200'],
+    } as never);
+    await svc.sendDaily(new Date('2026-10-12T08:00:00Z'));
+    expect(sent.get('100')).toEqual([
+      { content: 'Daily 11-10-2026: no users registered.' },
+    ]);
+    expect(sent.get('200')).toHaveLength(1);
   });
 });
