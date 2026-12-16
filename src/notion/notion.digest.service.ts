@@ -145,6 +145,9 @@ export class NotionDigestService implements INotionDigestService {
       .addOrderBy('ticket.status', 'ASC')
       .addOrderBy('ticket.title', 'ASC')
       .getMany();
+    this.logger.debug(
+      `Weekly digest window ${range.fromDay}..${range.toDay}: ${rows.length} ticket(s)`,
+    );
 
     if (rows.length === 0) {
       this.logger.log(

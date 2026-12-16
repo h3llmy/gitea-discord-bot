@@ -1,4 +1,4 @@
-import { Injectable } from '@nestjs/common';
+import { Injectable, Logger } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { Repository } from 'typeorm';
 import { NotionReceiverEntity } from './notion-receiver.entity.js';
@@ -6,6 +6,8 @@ import type { INotionSettingsService } from './notion.types.js';
 
 @Injectable()
 export class NotionSettingsService implements INotionSettingsService {
+  private readonly logger = new Logger(NotionSettingsService.name);
+
   public constructor(
     @InjectRepository(NotionReceiverEntity)
     private readonly receivers: Repository<NotionReceiverEntity>,
@@ -19,15 +21,23 @@ export class NotionSettingsService implements INotionSettingsService {
     });
     if (existing) return false;
     await this.receivers.save({ guildId, email: normalized });
+    this.logger.log(`Added Notion digest receiver ${normalized} (guild ${guildId})`);
     return true;
   }
 
   async removeReceiver(guildId: string, email: string): Promise<boolean> {
+    const normalized = email.trim().toLowerCase();
     const result = await this.receivers.delete({
       guildId,
-      email: email.trim().toLowerCase(),
+      email: normalized,
     });
-    return (result.affected ?? 0) > 0;
+    const removed = (result.affected ?? 0) > 0;
+    if (removed) {
+      this.logger.log(
+        `Removed Notion digest receiver ${normalized} (guild ${guildId})`,
+      );
+    }
+    return removed;
   }
 
   async listGuildReceivers(guildId: string): Promise<string[]> {
@@ -40,7 +50,11 @@ export class NotionSettingsService implements INotionSettingsService {
 
   async clearReceivers(guildId: string): Promise<number> {
     const result = await this.receivers.delete({ guildId });
-    return result.affected ?? 0;
+    const removed = result.affected ?? 0;
+    this.logger.log(
+      `Cleared ${removed} Notion digest receiver(s) (guild ${guildId})`,
+    );
+    return removed;
   }
 
   async listReceivers(): Promise<string[]> {

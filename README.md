@@ -38,6 +38,9 @@ SQLite lives in named volume `bot-data`. Stop with `docker compose down`.
 | `SMTP_USER` / `SMTP_PASS` | no | SMTP credentials, omit for unauthenticated servers |
 | `SMTP_SECURE` | no | `true` for implicit TLS (usually port 465), default `false` |
 | `MAIL_FROM` | for digest | From address of the digest email |
+| `OPENAI_BASE_URL` | no | OpenAI-compatible API base, default `https://api.openai.com/v1` |
+| `OPENAI_API_KEY` | for `/mcp ask` | Key for the OpenAI-compatible LLM |
+| `OPENAI_MODEL` | no | Model name, default `gpt-4o-mini` |
 
 Note: the daily report channel is configured in Discord with
 `/report-config channel-set`, not through `.env`.
@@ -168,6 +171,63 @@ List the receivers configured for this server.
 
 Remove all receivers from this server (requires Manage Server).
 
+## MCP assistant
+
+Each Discord server can register MCP servers (Gitea, Notion, or anything else that speaks
+MCP) and then ask the bot about them in plain language. The bot connects to the configured
+servers with the official MCP SDK, exposes their tools to an OpenAI-compatible LLM, and
+executes the tool calls the model requests.
+
+Supported transports:
+
+- **stdio** — the bot spawns a local command (e.g. `npx -y some-mcp-server`).
+- **http** — a remote MCP endpoint (streamable HTTP, with a fallback to the legacy SSE
+  transport).
+
+Server definitions are stored per Discord server in SQLite. `env` and `headers` are
+encrypted with `ENCRYPTION_KEY`; `command`, `args` and `url` are stored as-is, so keep
+secrets out of them. As with `/gitea connect`, the option values you type are visible in the
+Discord invocation, so don't paste secrets you would not share in the channel.
+
+### `/mcp server-add <name> <transport> [command] [args] [url] [env] [headers]`
+
+Register or update a server (requires Manage Server). `transport` is `stdio` or `http`.
+
+- `stdio` requires `command`; `args` is a JSON array (`["-y","pkg"]`) or space separated.
+- `http` requires `url`.
+- `env` / `headers` accept a JSON object or `KEY=VALUE,KEY2=VALUE2`.
+
+```
+/mcp server-add name:notion transport:stdio command:npx args:["-y","@notionhq/notion-mcp-server"] env:NOTION_TOKEN=secret_xxx
+/mcp server-add name:gitea transport:http url:https://gitea.example.com/mcp headers:Authorization=token xxx
+```
+
+### `/mcp server-list`
+
+List configured servers, their transport target and whether they are enabled. Secrets are
+never shown.
+
+### `/mcp server-remove <name>` / `/mcp server-toggle <name>`
+
+Remove a server or enable/disable it (requires Manage Server). Disabling drops the cached
+connection.
+
+### `/mcp tools <server>`
+
+List the tools a server exposes, with a read-only marker when the server annotates them.
+
+### `/mcp ask <prompt> [server]`
+
+Ask the assistant. It picks tools from all enabled servers, or only from `server`, and
+answers in the channel. Without any configured MCP server it still works as a plain chat
+assistant. Follow-up questions keep the last exchanges; `/mcp reset` clears them. Replies
+are ephemeral.
+
+Tools that are not explicitly annotated read-only (or explicitly non-destructive) ask for
+confirmation with a Run/Cancel button before they execute, so the assistant can read data
+freely but needs your click to change anything. The agent loop is capped at 8 rounds and 20
+tool calls per question.
+
 ## Scripts
 
 ```bash
@@ -186,6 +246,7 @@ src/
   gitea/   Gitea API client, time-window filtering
   report/  report command, embeds, cron
   notion/  Notion webhook receiver, ticket storage, weekly email digest, receiver commands
+  mcp/     MCP client, per-guild MCP server settings, LLM tool loop, /mcp commands
   shared/  timezone/date helpers, crypto, email
 ```
 

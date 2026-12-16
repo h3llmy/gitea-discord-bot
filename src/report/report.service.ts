@@ -1,4 +1,4 @@
-import { Inject, Injectable } from '@nestjs/common';
+import { Inject, Injectable, Logger } from '@nestjs/common';
 import { ChannelType, Client, EmbedBuilder } from 'discord.js';
 import { GiteaService } from '../gitea/gitea.service.js';
 import type { IGiteaService } from '../gitea/gitea.types.js';
@@ -19,6 +19,7 @@ type ReportMessage = { content: string } | { embeds: EmbedBuilder[] };
 
 @Injectable()
 export class ReportService implements IReportService {
+  private readonly logger = new Logger(ReportService.name);
   private readonly maxPrBranches = 20;
 
   public constructor(
@@ -275,6 +276,9 @@ export class ReportService implements IReportService {
         this.gitea.listIssuesOnly(repo, win, token),
       ]);
       if (commits.length + pulls.length + issues.length === 0) continue;
+      this.logger.debug(
+        `${repo} on ${day}: ${commits.length} commit(s), ${pulls.length} PR(s), ${issues.length} issue(s)`,
+      );
       out.push({ repo, day, login, branch: ref, commits, pulls, issues });
     }
     return out;
@@ -291,11 +295,17 @@ export class ReportService implements IReportService {
     for (const day of days) {
       out.push(...(await this.collectDay(day, repos, token, login, opts)));
     }
+    this.logger.debug(
+      `Collected ${out.length} activity group(s) across ${days.length} day(s) for ${login}`,
+    );
     return out;
   }
 
   private async buildDailyMessages(day: string): Promise<ReportMessage[]> {
     const allUsers = await this.users.listAllUsers();
+    this.logger.debug(
+      `Building daily report for ${day} from ${allUsers.length} user(s)`,
+    );
     if (allUsers.length === 0) {
       return [
         { content: `Daily ${ReportService.formatDay(day)}: no users registered.` },
@@ -329,6 +339,7 @@ export class ReportService implements IReportService {
   async sendDaily(now = new Date()): Promise<void> {
     const tz = process.env.REPORT_TZ ?? 'UTC';
     const { day } = ReportService.yesterdayWindow(now, tz);
+    this.logger.log(`Starting daily report for ${day}`);
     const channelIds = await this.settings.listChannels();
     if (channelIds.length === 0) {
       throw new Error(
@@ -344,6 +355,7 @@ export class ReportService implements IReportService {
         (channel.type !== ChannelType.GuildText &&
           channel.type !== ChannelType.GuildAnnouncement)
       ) {
+        this.logger.error(`Report channel ${id} is not a text channel`);
         throw new Error(`Report channel ${id} is not a text channel`);
       }
       channels.push(channel);
@@ -355,5 +367,8 @@ export class ReportService implements IReportService {
         await channel.send(message);
       }
     }
+    this.logger.log(
+      `Daily report for ${day} sent: ${messages.length} message(s) to ${channels.length} channel(s)`,
+    );
   }
 }

@@ -1,4 +1,4 @@
-import { Inject, Injectable } from '@nestjs/common';
+import { Inject, Injectable, Logger } from '@nestjs/common';
 import {
   Context,
   createCommandGroupDecorator,
@@ -21,6 +21,8 @@ export const GiteaCommandDecorator = createCommandGroupDecorator({
 @GiteaCommandDecorator()
 @Injectable()
 export class UsersCommands {
+  private readonly logger = new Logger(UsersCommands.name);
+
   public constructor(
     @Inject(UsersService) private readonly users: IUsersService,
   ) {}
@@ -35,6 +37,9 @@ export class UsersCommands {
   ): Promise<void> {
     await interaction.deferReply({ flags: MessageFlags.Ephemeral });
     await this.users.register(interaction.user.id, login, giteaToken);
+    this.logger.log(
+      `/gitea connect by ${interaction.user.id} (${login}) succeeded`,
+    );
     await interaction.editReply(`Gitea account linked: ${login}`);
   }
 
@@ -50,15 +55,24 @@ export class UsersCommands {
     // Discord sends null for omitted optional options.
     const branchName = branch ?? undefined;
     if (branchName !== undefined && !isValidBranch(branchName)) {
+      this.logger.warn(
+        `/gitea add by ${interaction.user.id} rejected invalid branch "${branchName}"`,
+      );
       await interaction.editReply('Invalid branch name.');
       return;
     }
     try {
       await this.users.addRepo(interaction.user.id, repo, branchName);
+      this.logger.log(
+        `/gitea add by ${interaction.user.id} tracked ${repo}${branchName ? ` [${branchName}]` : ''}`,
+      );
       await interaction.editReply(
         `Tracking ${repo}${branchName ? ` (${branchName})` : ''}`,
       );
     } catch (e) {
+      this.logger.warn(
+        `/gitea add by ${interaction.user.id} failed for ${repo}: ${(e as Error).message}`,
+      );
       await interaction.editReply((e as Error).message);
     }
   }
@@ -73,6 +87,7 @@ export class UsersCommands {
   ): Promise<void> {
     await interaction.deferReply({ flags: MessageFlags.Ephemeral });
     await this.users.removeRepo(interaction.user.id, repo);
+    this.logger.log(`/gitea remove by ${interaction.user.id} untracked ${repo}`);
     await interaction.editReply(`Removed ${repo}`);
   }
 
@@ -85,6 +100,9 @@ export class UsersCommands {
   ): Promise<void> {
     await interaction.deferReply({ flags: MessageFlags.Ephemeral });
     const repos = await this.users.listRepos(interaction.user.id);
+    this.logger.debug(
+      `/gitea list by ${interaction.user.id} returned ${repos.length} repo(s)`,
+    );
     if (repos.length === 0) {
       await interaction.editReply('No repos tracked. Use /gitea add');
       return;

@@ -202,8 +202,14 @@ export class NotionWebhookService implements INotionWebhookService {
 
   private verifySignature(rawBody: Buffer, signature?: string): void {
     const secret = this.config.get<string>('NOTION_WEBHOOK_SECRET');
-    if (!secret) return;
+    if (!secret) {
+      this.logger.debug(
+        'NOTION_WEBHOOK_SECRET not set, skipping signature verification',
+      );
+      return;
+    }
     if (!signature) {
+      this.logger.warn('Notion webhook rejected: missing signature header');
       throw new UnauthorizedException('Missing X-Notion-Signature header');
     }
     const provided = signature.replace(/^sha256=/i, '').trim().toLowerCase();
@@ -213,6 +219,7 @@ export class NotionWebhookService implements INotionWebhookService {
     const a = Buffer.from(provided, 'utf8');
     const b = Buffer.from(expected, 'utf8');
     if (a.length !== b.length || !timingSafeEqual(a, b)) {
+      this.logger.warn('Notion webhook rejected: invalid signature');
       throw new UnauthorizedException('Invalid Notion webhook signature');
     }
   }
@@ -237,6 +244,7 @@ export class NotionWebhookService implements INotionWebhookService {
         lastReceivedAt: now,
         raw,
       });
+      this.logger.log(`Stored new Notion ticket ${parsed.id}`);
       return;
     }
     await this.tickets.save({
@@ -250,5 +258,6 @@ export class NotionWebhookService implements INotionWebhookService {
       lastReceivedAt: now,
       raw,
     });
+    this.logger.log(`Updated Notion ticket ${parsed.id}`);
   }
 }

@@ -1,4 +1,4 @@
-import { Inject, Injectable } from '@nestjs/common';
+import { Inject, Injectable, Logger } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { Repository } from 'typeorm';
 import { CryptoService } from '../shared/services/crypto.service.js';
@@ -9,6 +9,8 @@ import type { IUsersService, TrackedRepo, UserRecord } from './users.types.js';
 
 @Injectable()
 export class UsersService implements IUsersService {
+  private readonly logger = new Logger(UsersService.name);
+
   public constructor(
     @InjectRepository(UserEntity)
     private readonly users: Repository<UserEntity>,
@@ -27,6 +29,9 @@ export class UsersService implements IUsersService {
       giteaLogin,
       giteaTokenEnc: this.crypto.encrypt(giteaToken),
     });
+    this.logger.log(
+      `Linked Gitea account ${giteaLogin} to Discord user ${discordId}`,
+    );
   }
 
   async getUser(discordId: string): Promise<UserRecord | undefined> {
@@ -52,13 +57,28 @@ export class UsersService implements IUsersService {
     if (existing) {
       existing.branch = branch ?? existing.branch ?? null;
       await this.repos.save(existing);
+      this.logger.log(
+        `Updated tracked repo ${fullName}${existing.branch ? ` [${existing.branch}]` : ''} for Discord user ${discordId}`,
+      );
       return;
     }
     await this.repos.save({ discordId, fullName, branch: branch ?? null });
+    this.logger.log(
+      `Tracking repo ${fullName}${branch ? ` [${branch}]` : ''} for Discord user ${discordId}`,
+    );
   }
 
   async removeRepo(discordId: string, fullName: string): Promise<void> {
-    await this.repos.delete({ discordId, fullName });
+    const result = await this.repos.delete({ discordId, fullName });
+    if ((result.affected ?? 0) > 0) {
+      this.logger.log(
+        `Stopped tracking repo ${fullName} for Discord user ${discordId}`,
+      );
+    } else {
+      this.logger.warn(
+        `Remove requested for untracked repo ${fullName} (Discord user ${discordId})`,
+      );
+    }
   }
 
   async listRepos(discordId: string): Promise<TrackedRepo[]> {

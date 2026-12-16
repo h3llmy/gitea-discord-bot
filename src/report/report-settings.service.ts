@@ -1,4 +1,4 @@
-import { Injectable } from '@nestjs/common';
+import { Injectable, Logger } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { Repository } from 'typeorm';
 import { ReportChannelEntity } from './report-channel.entity.js';
@@ -6,6 +6,8 @@ import type { IReportSettingsService } from './report.types.js';
 
 @Injectable()
 export class ReportSettingsService implements IReportSettingsService {
+  private readonly logger = new Logger(ReportSettingsService.name);
+
   public constructor(
     @InjectRepository(ReportChannelEntity)
     private readonly channels: Repository<ReportChannelEntity>,
@@ -13,6 +15,7 @@ export class ReportSettingsService implements IReportSettingsService {
 
   async setChannel(guildId: string, channelId: string): Promise<void> {
     await this.channels.upsert({ guildId, channelId }, ['guildId']);
+    this.logger.log(`Report channel for guild ${guildId} set to ${channelId}`);
   }
 
   async getChannel(guildId: string): Promise<string | undefined> {
@@ -22,7 +25,11 @@ export class ReportSettingsService implements IReportSettingsService {
 
   async clearChannel(guildId: string): Promise<boolean> {
     const result = await this.channels.delete({ guildId });
-    return (result.affected ?? 0) > 0;
+    const removed = (result.affected ?? 0) > 0;
+    if (removed) {
+      this.logger.log(`Report channel for guild ${guildId} removed`);
+    }
+    return removed;
   }
 
   /** All configured channel ids, deduplicated across guilds. */

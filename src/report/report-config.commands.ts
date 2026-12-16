@@ -1,4 +1,4 @@
-import { Inject, Injectable } from '@nestjs/common';
+import { Inject, Injectable, Logger } from '@nestjs/common';
 import {
   Context,
   createCommandGroupDecorator,
@@ -19,6 +19,8 @@ export const ReportConfigCommandDecorator = createCommandGroupDecorator({
 @ReportConfigCommandDecorator()
 @Injectable()
 export class ReportConfigCommands {
+  private readonly logger = new Logger(ReportConfigCommands.name);
+
   public constructor(
     @Inject(ReportSettingsService)
     private readonly settings: IReportSettingsService,
@@ -39,16 +41,25 @@ export class ReportConfigCommands {
       return;
     }
     if (!interaction.memberPermissions?.has(PermissionFlagsBits.ManageGuild)) {
+      this.logger.warn(
+        `/report-config channel-set denied for ${interaction.user.id} in guild ${guildId}: missing Manage Server`,
+      );
       await interaction.editReply(
         'You need the Manage Server permission to do this.',
       );
       return;
     }
     if (channel.guildId !== guildId) {
+      this.logger.warn(
+        `/report-config channel-set by ${interaction.user.id} rejected channel ${channel.id} from another guild`,
+      );
       await interaction.editReply('Pick a channel from this server.');
       return;
     }
     await this.settings.setChannel(guildId, channel.id);
+    this.logger.log(
+      `/report-config channel-set by ${interaction.user.id}: guild ${guildId} -> channel ${channel.id}`,
+    );
     await interaction.editReply(
       `Daily report will be posted to <#${channel.id}>.`,
     );
@@ -89,12 +100,18 @@ export class ReportConfigCommands {
       return;
     }
     if (!interaction.memberPermissions?.has(PermissionFlagsBits.ManageGuild)) {
+      this.logger.warn(
+        `/report-config channel-clear denied for ${interaction.user.id} in guild ${guildId}: missing Manage Server`,
+      );
       await interaction.editReply(
         'You need the Manage Server permission to do this.',
       );
       return;
     }
     const removed = await this.settings.clearChannel(guildId);
+    this.logger.log(
+      `/report-config channel-clear by ${interaction.user.id} in guild ${guildId}: ${removed ? 'removed' : 'nothing configured'}`,
+    );
     await interaction.editReply(
       removed
         ? 'Daily report channel removed.'

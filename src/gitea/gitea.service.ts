@@ -2,6 +2,7 @@ import {
   ForbiddenException,
   Injectable,
   InternalServerErrorException,
+  Logger,
   UnauthorizedException,
 } from '@nestjs/common';
 import { HttpService } from '@nestjs/axios';
@@ -20,12 +21,14 @@ const MISSING_STATUSES = new Set([404, 409, 422]);
 
 @Injectable()
 export class GiteaService implements IGiteaService {
+  private readonly logger = new Logger(GiteaService.name);
   private readonly pageSize = 50;
   private readonly maxPages = 50;
 
   public constructor(private readonly http: HttpService) {}
 
   private async fetch<T>(path: string, token: string): Promise<T> {
+    this.logger.debug(`GET ${path}`);
     const { data } = await firstValueFrom(
       this.http.get<T>(path, {
         headers: { Authorization: `token ${token}` },
@@ -37,6 +40,9 @@ export class GiteaService implements IGiteaService {
   private toGiteaError(path: string, err: unknown): Error {
     if (err instanceof AxiosError) {
       const status = err.response?.status;
+      this.logger.warn(
+        `Gitea request failed (${status ?? 'network error'}): ${path}`,
+      );
       if (status === 401) {
         return new UnauthorizedException(
           'Gitea rejected the access token. Re-link your account with /gitea connect.',
@@ -84,15 +90,30 @@ export class GiteaService implements IGiteaService {
   ): Promise<T[]> {
     const out: T[] = [];
     const sep = basePath.includes('?') ? '&' : '?';
+    let truncated = true;
     for (let page = 1; page <= this.maxPages; page++) {
       const url = `${basePath}${sep}limit=${this.pageSize}&page=${page}`;
       const batch = optional
         ? await this.getOptional<T[]>(url, token)
         : await this.get<T[]>(url, token);
-      if (!batch) return out;
-      if (batch.length === 0) break;
+      if (!batch) {
+        truncated = false;
+        return out;
+      }
+      if (batch.length === 0) {
+        truncated = false;
+        break;
+      }
       out.push(...batch);
-      if (batch.length < this.pageSize) break;
+      if (batch.length < this.pageSize) {
+        truncated = false;
+        break;
+      }
+    }
+    if (truncated) {
+      this.logger.warn(
+        `Stopped paginating ${basePath} after ${this.maxPages} pages (${out.length} items), result may be truncated`,
+      );
     }
     return out;
   }

@@ -44,7 +44,12 @@ export class EmailService implements IEmailService {
     if (!from) {
       throw new Error('MAIL_FROM is not configured, cannot send email');
     }
-    const info = await this.getTransport().sendMail({ from, ...message });
-    this.logger.debug(`Email sent to ${message.to}: ${info.messageId}`);
+    try {
+      const info = await this.getTransport().sendMail({ from, ...message });
+      this.logger.debug(`Email sent to ${message.to}: ${info.messageId}`);
+    } catch (err) {
+      this.logger.error(`Failed to send email to ${message.to}`, err);
+      throw err;
+    }
   }
 }
