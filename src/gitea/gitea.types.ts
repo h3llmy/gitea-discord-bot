@@ -20,6 +20,7 @@ export type GiteaCommit = {
 export type GiteaPull = {
   number: number;
   title: string;
+  html_url?: string;
   state: string;
   merged: boolean;
   draft: boolean;
@@ -40,6 +41,7 @@ export type GiteaPull = {
 export type GiteaIssue = {
   number: number;
   title: string;
+  html_url?: string;
   state: string;
   created_at: string;
   closed_at: string | null;

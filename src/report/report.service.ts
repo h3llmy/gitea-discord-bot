@@ -6,12 +6,16 @@ import { UsersService } from '../users/users.service.js';
 import type { IUsersService, TrackedRepo } from '../users/users.types.js';
 import * as dates from '../shared/date.js';
 import type { RepoWindow } from '../gitea/gitea.types.js';
+import { ReportSettingsService } from './report-settings.service.js';
 import type {
   ActivityCommit,
   IReportService,
+  IReportSettingsService,
   RepoDayActivity,
   ReportOptions,
 } from './report.types.js';
+
+type ReportMessage = { content: string } | { embeds: EmbedBuilder[] };
 
 @Injectable()
 export class ReportService implements IReportService {
@@ -21,6 +25,8 @@ export class ReportService implements IReportService {
     private readonly client: Client,
     @Inject(GiteaService) private readonly gitea: IGiteaService,
     @Inject(UsersService) private readonly users: IUsersService,
+    @Inject(ReportSettingsService)
+    private readonly settings: IReportSettingsService,
   ) {}
 
   static dayKey(d: Date, tz: string): string {
@@ -136,11 +142,16 @@ export class ReportService implements IReportService {
   }
 
   static commitLine(c: ActivityCommit): string {
-    const sha = c.sha.slice(0, 7);
+    const shortSha = c.sha.slice(0, 7);
+    const sha = c.html_url ? `[${shortSha}](${c.html_url})` : shortSha;
     const subject = (c.commit?.message ?? '').split('\n')[0].trim();
     const author = c.commit?.author?.name || c.author?.login || '?';
     const branch = c.ref ? ` [${c.ref}]` : '';
     return `${sha} ${subject || '(no message)'} — ${author}${branch}`;
+  }
+
+  static issueRef(number: number, htmlUrl?: string): string {
+    return htmlUrl ? `[#${number}](${htmlUrl})` : `#${number}`;
   }
 
   static buildEmbed(a: RepoDayActivity): EmbedBuilder {
@@ -163,30 +174,38 @@ export class ReportService implements IReportService {
         ),
         ...ReportService.sectionFields(
           'PRs opened',
-          opened.map((p) => `#${p.number} ${p.title}`),
+          opened.map(
+            (p) => `${ReportService.issueRef(p.number, p.html_url)} ${p.title}`,
+          ),
           opened.length,
         ),
         ...ReportService.sectionFields(
           'PRs merged',
           merged.map(
             (p) =>
-              `#${p.number} ${p.title} (${p.head?.ref ?? '?'} → ${p.base?.ref ?? '?'})`,
+              `${ReportService.issueRef(p.number, p.html_url)} ${p.title} (${p.head?.ref ?? '?'} → ${p.base?.ref ?? '?'})`,
           ),
           merged.length,
         ),
         ...ReportService.sectionFields(
           'PRs closed',
-          closed.map((p) => `#${p.number} ${p.title}`),
+          closed.map(
+            (p) => `${ReportService.issueRef(p.number, p.html_url)} ${p.title}`,
+          ),
           closed.length,
         ),
         ...ReportService.sectionFields(
           'Issues opened',
-          iOpen.map((i) => `#${i.number} ${i.title}`),
+          iOpen.map(
+            (i) => `${ReportService.issueRef(i.number, i.html_url)} ${i.title}`,
+          ),
           iOpen.length,
         ),
         ...ReportService.sectionFields(
           'Issues closed',
-          iClosed.map((i) => `#${i.number} ${i.title}`),
+          iClosed.map(
+            (i) => `${ReportService.issueRef(i.number, i.html_url)} ${i.title}`,
+          ),
           iClosed.length,
         ),
       )
@@ -275,24 +294,15 @@ export class ReportService implements IReportService {
     return out;
   }
 
-  async sendDaily(now = new Date()): Promise<void> {
-    const tz = process.env.REPORT_TZ ?? 'UTC';
-    const channelId = process.env.REPORT_CHANNEL_ID ?? '';
-    const { day } = ReportService.yesterdayWindow(now, tz);
-    const channel = await this.client.channels.fetch(channelId);
-    if (!channel || channel.type !== ChannelType.GuildText) {
-      throw new Error('Report channel not a text channel');
-    }
-
+  private async buildDailyMessages(day: string): Promise<ReportMessage[]> {
     const allUsers = await this.users.listAllUsers();
     if (allUsers.length === 0) {
-      await channel.send(
-        `Daily ${ReportService.formatDay(day)}: no users registered.`,
-      );
-      return;
+      return [
+        { content: `Daily ${ReportService.formatDay(day)}: no users registered.` },
+      ];
     }
 
-    let totalActivity = 0;
+    const messages: ReportMessage[] = [];
     for (const user of allUsers) {
       const activities = await this.collectDay(
         day,
@@ -300,18 +310,50 @@ export class ReportService implements IReportService {
         user.giteaToken,
         user.giteaLogin,
       );
-      if (activities.length === 0) continue;
-      totalActivity += activities.length;
       for (const a of activities) {
         const embed = ReportService.buildEmbed(a);
         embed.setTitle(`${embed.data.title} (@${user.giteaLogin})`);
-        await channel.send({ embeds: [embed] });
+        messages.push({ embeds: [embed] });
       }
     }
-    if (totalActivity === 0) {
-      await channel.send(
-        `Daily ${ReportService.formatDay(day)}: no activity across all users.`,
+    if (messages.length === 0) {
+      return [
+        {
+          content: `Daily ${ReportService.formatDay(day)}: no activity across all users.`,
+        },
+      ];
+    }
+    return messages;
+  }
+
+  async sendDaily(now = new Date()): Promise<void> {
+    const tz = process.env.REPORT_TZ ?? 'UTC';
+    const { day } = ReportService.yesterdayWindow(now, tz);
+    const channelIds = await this.settings.listChannels();
+    if (channelIds.length === 0) {
+      throw new Error(
+        'Report channel not configured. Use /report-config channel-set.',
       );
+    }
+
+    const channels = [];
+    for (const id of channelIds) {
+      const channel = await this.client.channels.fetch(id);
+      if (
+        !channel ||
+        (channel.type !== ChannelType.GuildText &&
+          channel.type !== ChannelType.GuildAnnouncement)
+      ) {
+        throw new Error(`Report channel ${id} is not a text channel`);
+      }
+      channels.push(channel);
+    }
+
+    const messages = await this.buildDailyMessages(day);
+    for (const channel of channels) {
+      for (const message of messages) {
+        await channel.send(message);
+      }
     }
   }
 }
