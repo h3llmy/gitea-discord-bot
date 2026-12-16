@@ -89,7 +89,13 @@ export type LlmToolCall = {
 
 export type LlmMessage =
   | { role: 'system' | 'user'; content: string }
-  | { role: 'assistant'; content: string; toolCalls?: LlmToolCall[] }
+  | {
+      role: 'assistant';
+      content: string;
+      toolCalls?: LlmToolCall[];
+      /** Provider fields (reasoning, reasoning_details, ...) that must be echoed back. */
+      extras?: Record<string, unknown>;
+    }
   | { role: 'tool'; toolCallId: string; content: string };
 
 export type LlmTool = {
@@ -101,6 +107,8 @@ export type LlmTool = {
 export type LlmResponse = {
   content?: string;
   toolCalls: LlmToolCall[];
+  /** Provider fields from the assistant message that must be replayed verbatim. */
+  extras?: Record<string, unknown>;
 };
 
 export interface IMcpLlmService {

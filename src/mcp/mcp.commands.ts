@@ -6,24 +6,16 @@ import {
   Subcommand,
 } from 'necord';
 import type { SlashCommandContext } from 'necord';
-import {
-  ActionRowBuilder,
-  ButtonBuilder,
-  ButtonStyle,
-  MessageFlags,
-  PermissionFlagsBits,
-} from 'discord.js';
+import { MessageFlags, PermissionFlagsBits } from 'discord.js';
 import { McpServerSettingsService } from './mcp-server-settings.service.js';
 import { McpClientManager } from './mcp-client.manager.js';
 import { McpAgentService, chunkText } from './mcp-agent.service.js';
 import type {
   IMcpClientManager,
   IMcpServerSettingsService,
-  McpConfirmationRequest,
   McpTransport,
 } from './mcp.types.js';
 import {
-  McpAskDto,
   McpServerAddDto,
   McpServerNameDto,
   McpToolsDto,
@@ -40,7 +32,7 @@ function truncate(text: string, max: number): string {
 
 export const McpCommandDecorator = createCommandGroupDecorator({
   name: 'mcp',
-  description: 'MCP servers and AI assistant',
+  description: 'MCP server configuration',
 });
 
 @McpCommandDecorator()
@@ -267,50 +259,6 @@ export class McpCommands {
     }
   }
 
-  @UseInterceptors(McpServerAutocompleteInterceptor)
-  @Subcommand({
-    name: 'ask',
-    description: 'Chat with the AI assistant (uses MCP tools when configured)',
-  })
-  public async onAsk(
-    @Context() [interaction]: SlashCommandContext,
-    @Options() { prompt, server }: McpAskDto,
-  ): Promise<void> {
-    await interaction.deferReply({ flags: MessageFlags.Ephemeral });
-    const guildId = interaction.guildId;
-    if (!guildId) {
-      await interaction.editReply('This command can only be used in a server.');
-      return;
-    }
-    const serverName = server && server !== 'all' ? server : undefined;
-    this.logger.debug(
-      `/mcp ask by ${interaction.user.id}: server=${serverName ?? 'all'} prompt="${truncate(prompt, 80)}"`,
-    );
-    try {
-      const answer = await this.agent.ask({
-        guildId,
-        channelId: interaction.channelId,
-        userId: interaction.user.id,
-        prompt,
-        serverName,
-        confirm: (request) => this.confirmTool(interaction, request),
-      });
-      const chunks = chunkText(answer);
-      await interaction.editReply(chunks[0] ?? 'No answer.');
-      for (const chunk of chunks.slice(1)) {
-        await interaction.followUp({
-          content: chunk,
-          flags: MessageFlags.Ephemeral,
-        });
-      }
-    } catch (err) {
-      this.logger.error(
-        `/mcp ask by ${interaction.user.id} failed: ${(err as Error).message}`,
-      );
-      await interaction.editReply((err as Error).message);
-    }
-  }
-
   @Subcommand({
     name: 'reset',
     description: 'Forget the assistant conversation in this channel',
@@ -326,41 +274,5 @@ export class McpCommands {
     }
     this.agent.reset(guildId, interaction.channelId, interaction.user.id);
     await interaction.editReply('Conversation reset.');
-  }
-
-  private async confirmTool(
-    interaction: ChatInputInteraction,
-    request: McpConfirmationRequest,
-  ): Promise<boolean> {
-    const row = new ActionRowBuilder<ButtonBuilder>().addComponents(
-      new ButtonBuilder()
-        .setCustomId('mcp-confirm')
-        .setLabel('Run tool')
-        .setStyle(ButtonStyle.Success),
-      new ButtonBuilder()
-        .setCustomId('mcp-deny')
-        .setLabel('Cancel')
-        .setStyle(ButtonStyle.Danger),
-    );
-    const message = await interaction.followUp({
-      content: `Run **${request.toolName}** on **${request.serverName}**?\n\`\`\`json\n${truncate(JSON.stringify(request.arguments, null, 2), 900)}\n\`\`\``,
-      components: [row],
-      flags: MessageFlags.Ephemeral,
-    });
-    try {
-      const button = await message.awaitMessageComponent({
-        filter: (component) => component.user.id === interaction.user.id,
-        time: 60_000,
-      });
-      const allowed = button.customId === 'mcp-confirm';
-      await button.update({ components: [] }).catch(() => undefined);
-      this.logger.log(
-        `MCP tool confirmation ${allowed ? 'accepted' : 'denied'} by ${interaction.user.id} for ${request.serverName}/${request.toolName}`,
-      );
-      return allowed;
-    } catch {
-      await message.edit({ components: [] }).catch(() => undefined);
-      return false;
-    }
   }
 }

@@ -24,19 +24,33 @@ type OpenAiMessage = {
     function: { name: string; arguments: string };
   }[];
   tool_call_id?: string;
+  [key: string]: unknown;
+};
+
+type OpenAiAssistantMessage = {
+  content?: string | null;
+  tool_calls?: {
+    id?: string;
+    function?: { name?: string; arguments?: string };
+  }[];
+  reasoning?: string;
+  reasoning_details?: unknown;
+  reasoning_content?: string;
 };
 
 type OpenAiResponse = {
-  choices?: {
-    message?: {
-      content?: string | null;
-      tool_calls?: {
-        id?: string;
-        function?: { name?: string; arguments?: string };
-      }[];
-    };
-  }[];
+  choices?: { message?: OpenAiAssistantMessage }[];
 };
+
+/**
+ * Reasoning models require their reasoning fields to be echoed back with
+ * the tool call, otherwise the next request is rejected.
+ */
+const ASSISTANT_EXTRA_FIELDS = [
+  'reasoning',
+  'reasoning_details',
+  'reasoning_content',
+] as const;
 
 /** Keep only fields OpenAI-compatible APIs accept, and guarantee an object schema. */
 function toParameters(
@@ -64,6 +78,7 @@ function toOpenAiMessage(message: LlmMessage): OpenAiMessage {
               })),
             }
           : {}),
+        ...message.extras,
       };
     case 'tool':
       return {
@@ -135,11 +150,17 @@ export class McpLlmService implements IMcpLlmService {
           arguments: call.function?.arguments ?? '{}',
         }),
       );
+      const extras: Record<string, unknown> = {};
+      for (const field of ASSISTANT_EXTRA_FIELDS) {
+        const value = message?.[field];
+        if (value !== undefined) extras[field] = value;
+      }
       return {
         ...(typeof message?.content === 'string' && message.content.length > 0
           ? { content: message.content }
           : {}),
         toolCalls,
+        ...(Object.keys(extras).length > 0 ? { extras } : {}),
       };
     } catch (err) {
       if (err instanceof AxiosError) {
