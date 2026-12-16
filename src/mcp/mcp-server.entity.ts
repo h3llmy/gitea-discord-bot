@@ -1,4 +1,5 @@
 import { Column, Entity, PrimaryGeneratedColumn, Unique } from 'typeorm';
+import type { McpTransport } from './mcp.types.js';
 
 @Entity({ name: 'mcp_servers' })
 @Unique(['guildId', 'name'])
@@ -13,7 +14,7 @@ export class McpServerEntity {
   name!: string;
 
   @Column({ type: 'text', name: 'transport' })
-  transport!: 'stdio' | 'http';
+  transport!: McpTransport;
 
   @Column({ type: 'text', name: 'command', nullable: true })
   command!: string | null;

@@ -216,7 +216,7 @@ connection.
 
 List the tools a server exposes, with a read-only marker when the server annotates them.
 
-### `/mcp ask <prompt> [server]`
+### `/ai ask <prompt> [server]`
 
 Ask the assistant. It picks tools from all enabled servers, or only from `server`, and
 answers in the channel. Without any configured MCP server it still works as a plain chat

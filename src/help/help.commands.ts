@@ -44,14 +44,19 @@ export class HelpCommands {
         ].join('\n'),
       },
       {
-        name: 'MCP assistant',
+        name: 'MCP',
         value: [
           '- /mcp server-add `name` `transport` `[command]` `[args]` `[url]` `[env]` `[headers]` — register an MCP server',
           '- /mcp server-remove `name` — remove an MCP server',
           '- /mcp server-list — list configured MCP servers',
           '- /mcp server-toggle `name` — enable or disable a server',
           '- /mcp tools `server` — list the tools a server exposes',
-          '- /mcp ask `prompt` `[server]` — ask the AI assistant to use MCP tools',
+        ].join('\n'),
+      },
+      {
+        name: 'AI assistant',
+        value: [
+          '- /ai ask `prompt` `[server]` — chat with the AI assistant (uses MCP tools when configured)',
           '- /mcp reset — forget the conversation in this channel',
         ].join('\n'),
       },

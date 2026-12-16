@@ -203,6 +203,67 @@ describe('mcp agent loop', () => {
     expect(confirm).not.toHaveBeenCalled();
   });
 
+  it('replays provider reasoning fields with the tool call', async () => {
+    const extras = {
+      reasoning_details: [{ type: 'reasoning.text', text: 'checking' }],
+    };
+    const llm = scriptedLlm([
+      {
+        toolCalls: [{ id: 'c1', name: 'gitea__get_issue', arguments: '{}' }],
+        extras,
+      },
+      { content: 'Done.', toolCalls: [] },
+    ]);
+    const { agent } = makeAgent({ llm });
+
+    await agent.ask(askOptions());
+
+    const secondCallMessages = vi.mocked(llm.chat).mock.calls[1][0];
+    const assistant = secondCallMessages.find((m) => m.role === 'assistant');
+    expect(assistant).toMatchObject({ role: 'assistant', extras });
+  });
+
+  it('keeps reasoning extras in the conversation history', async () => {
+    const extras = {
+      reasoning_details: [{ type: 'reasoning.text', text: 'first' }],
+    };
+    const llm = scriptedLlm([
+      { content: 'First answer.', toolCalls: [], extras },
+      { content: 'Second answer.', toolCalls: [] },
+    ]);
+    const { agent } = makeAgent({ llm });
+    const options = askOptions();
+
+    await agent.ask(options);
+    await agent.ask(options);
+
+    const secondAskMessages = vi.mocked(llm.chat).mock.calls[1][0];
+    expect(secondAskMessages).toContainEqual({
+      role: 'assistant',
+      content: 'First answer.',
+      extras,
+    });
+  });
+
+  it('does not store the round-limit fallback in history', async () => {
+    const toolCall = {
+      toolCalls: [{ id: 'c1', name: 'gitea__get_issue', arguments: '{}' }],
+    };
+    const llm = scriptedLlm([
+      ...Array.from({ length: 8 }, () => toolCall),
+      { content: 'After.', toolCalls: [] },
+    ]);
+    const { agent } = makeAgent({ llm });
+    const options = askOptions();
+
+    await agent.ask(options);
+    await agent.ask(options);
+
+    // First ask used 8 chat calls, so this is the first call of the second ask.
+    const secondAskMessages = vi.mocked(llm.chat).mock.calls[8][0];
+    expect(secondAskMessages.some((m) => m.role === 'assistant')).toBe(false);
+  });
+
   it('asks for confirmation before an unannotated tool and respects denial', async () => {
     const llm = scriptedLlm([
       {

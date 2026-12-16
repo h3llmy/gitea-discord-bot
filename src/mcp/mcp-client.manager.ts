@@ -4,7 +4,10 @@ import {
   getDefaultEnvironment,
   StdioClientTransport,
 } from '@modelcontextprotocol/sdk/client/stdio.js';
-import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
+import {
+  StreamableHTTPClientTransport,
+  StreamableHTTPError,
+} from '@modelcontextprotocol/sdk/client/streamableHttp.js';
 import { SSEClientTransport } from '@modelcontextprotocol/sdk/client/sse.js';
 import type { Transport } from '@modelcontextprotocol/sdk/shared/transport.js';
 import type {
@@ -113,11 +116,16 @@ export class McpClientManager implements IMcpClientManager, OnModuleDestroy {
         );
         transport = httpTransport;
       } catch (err) {
+        await client.close().catch(() => undefined);
+        if (err instanceof StreamableHTTPError && err.code === 401) {
+          throw new Error(
+            `MCP server ${server.name} rejected authentication (401). Add a valid token in the headers with /mcp server-add (or use a stdio server with a token in env).`,
+          );
+        }
         // Older remote servers speak the legacy HTTP+SSE transport.
         this.logger.debug(
           `Streamable HTTP failed for ${server.name}, trying SSE: ${(err as Error).message}`,
         );
-        await client.close().catch(() => undefined);
         const sseClient = this.newClient();
         const sseTransport = new SSEClientTransport(url, { requestInit });
         try {

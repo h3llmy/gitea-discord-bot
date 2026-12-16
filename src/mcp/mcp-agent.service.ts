@@ -27,8 +27,8 @@ const SYSTEM_PROMPT = [
   '- If no tools are available, answer the question directly as a normal chat assistant.',
 ].join('\n');
 
-const MAX_ROUNDS = 8;
-const MAX_TOOL_CALLS = 20;
+const MAX_ROUNDS = 20;
+const MAX_TOOL_CALLS = 100;
 const MAX_TOOL_OUTPUT = 4000;
 const HISTORY_LIMIT = 20;
 const HISTORY_TTL_MS = 60 * 60_000;
@@ -125,11 +125,22 @@ export class McpAgentService {
     return entry.messages;
   }
 
-  private remember(key: string, prompt: string, answer: string): void {
+  private remember(
+    key: string,
+    prompt: string,
+    answer: string,
+    extras?: Record<string, unknown>,
+  ): void {
     const previous = this.history(key);
     const messages: LlmMessage[] = [...previous];
     messages.push({ role: 'user', content: prompt });
-    messages.push({ role: 'assistant', content: answer });
+    // Reasoning models reject history assistant messages without their
+    // reasoning fields, so keep them alongside the answer.
+    messages.push({
+      role: 'assistant',
+      content: answer,
+      ...(extras ? { extras } : {}),
+    });
     this.conversations.set(key, {
       messages: messages.slice(-HISTORY_LIMIT),
       updatedAt: Date.now(),
@@ -200,13 +211,14 @@ export class McpAgentService {
       const response = await this.llm.chat(messages, llmTools);
       if (response.toolCalls.length === 0) {
         const answer = response.content?.trim() || 'No answer.';
-        this.remember(key, options.prompt, answer);
+        this.remember(key, options.prompt, answer, response.extras);
         return answer;
       }
       messages.push({
         role: 'assistant',
         content: response.content ?? '',
         toolCalls: response.toolCalls,
+        ...(response.extras ? { extras: response.extras } : {}),
       });
       for (const call of response.toolCalls) {
         let result: string;
@@ -227,10 +239,9 @@ export class McpAgentService {
       }
     }
 
-    const fallback =
-      'Stopped after too many tool calls. Try a more specific prompt or /mcp reset.';
-    this.remember(key, options.prompt, fallback);
-    return fallback;
+    // Do not store this synthetic answer: without reasoning fields it would
+    // poison the next request for providers that require them.
+    return 'Stopped after too many tool calls. Try a more specific prompt or /mcp reset.';
   }
 
   private async execute(
