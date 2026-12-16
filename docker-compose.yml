@@ -6,10 +6,26 @@ services:
     environment:
       DB_PATH: /app/data/bot.sqlite
     ports:
-      - "${WEBHOOK_PORT:-3000}:3000"
+      - '${WEBHOOK_PORT:-3000}:3000'
     volumes:
       - bot-data:/app/data
     restart: unless-stopped
+
+  # Interactive REPL into the production build:
+  #   docker compose run --rm repl
+  repl:
+    build: .
+    image: mls-bot
+    env_file: .env
+    environment:
+      DB_PATH: /app/data/bot.sqlite
+      REPL_HISTORY_PATH: /app/data/.nestjs_repl_history
+    stdin_open: true
+    tty: true
+    volumes:
+      - bot-data:/app/data
+    command: ['bun', 'dist/repl.js']
+    profiles: ['repl', 'dev']
 
 volumes:
   bot-data:

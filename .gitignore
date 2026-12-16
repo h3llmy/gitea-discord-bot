@@ -50,6 +50,9 @@ lerna-debug.log*
 .tmp
 /data
 
+# NestJS REPL history
+.nestjs_repl_history
+
 # Runtime data
 pids
 *.pid

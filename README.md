@@ -21,6 +21,28 @@ docker compose logs -f bot
 
 SQLite lives in named volume `bot-data`. Stop with `docker compose down`.
 
+## REPL
+
+Inspect the dependency graph and call providers directly from a terminal.
+
+```bash
+bun run start:repl                        # dev
+bun run build && bun run start:repl:prod  # built output
+docker compose run --rm repl             # production image
+```
+
+```text
+> debug()
+> get(UsersService)
+> methods(ReportService)
+> await get(ReportService).sendDaily()
+```
+
+The REPL boots the whole `AppModule`, so by default it does not open a second Discord
+gateway session and stops scheduled jobs after startup (a running bot keeps doing its
+work). Opt in with `REPL_DISCORD_LOGIN=true` or `REPL_ENABLE_CRON=true`. Command history
+is kept in `.nestjs_repl_history` (inside the `bot-data` volume in Docker).
+
 ## Environment
 
 | Var | Required | Notes |
@@ -41,6 +63,9 @@ SQLite lives in named volume `bot-data`. Stop with `docker compose down`.
 | `OPENAI_BASE_URL` | no | OpenAI-compatible API base, default `https://api.openai.com/v1` |
 | `OPENAI_API_KEY` | for `/mcp ask` | Key for the OpenAI-compatible LLM |
 | `OPENAI_MODEL` | no | Model name, default `gpt-4o-mini` |
+| `REPL_DISCORD_LOGIN` | no | REPL: connect to Discord like the bot, default `false` |
+| `REPL_ENABLE_CRON` | no | REPL: keep scheduled jobs running, default `false` |
+| `REPL_HISTORY_PATH` | no | REPL history file, default `.nestjs_repl_history` |
 
 Note: the daily report channel is configured in Discord with
 `/report-config channel-set`, not through `.env`.
@@ -234,6 +259,7 @@ tool calls per question.
 bun run start:dev   # watch mode
 bun run build       # build to dist/
 bun run start:prod  # run built app
+bun run start:repl  # interactive NestJS REPL
 bun run test        # vitest
 bun run lint        # oxlint
 ```
