@@ -28,6 +28,15 @@ export class HelpCommands {
           '- /report `[date]` `[from]` `[to]` `[repo]` `[branch]` — daily or range activity (DD-MM-YYYY, max 31 days)',
       },
       {
+        name: 'Notion digest',
+        value: [
+          '- /notion receiver-add `email` — add a weekly digest email receiver',
+          '- /notion receiver-remove `email` — remove a receiver',
+          '- /notion receiver-list — list the configured receivers',
+          '- /notion receiver-clear — remove all receivers',
+        ].join('\n'),
+      },
+      {
         name: 'Help',
         value: '- /help — this message',
       },

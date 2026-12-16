@@ -4,6 +4,7 @@ import { GiteaService } from '../gitea/gitea.service.js';
 import type { IGiteaService } from '../gitea/gitea.types.js';
 import { UsersService } from '../users/users.service.js';
 import type { IUsersService, TrackedRepo } from '../users/users.types.js';
+import * as dates from '../shared/date.js';
 import type { RepoWindow } from '../gitea/gitea.types.js';
 import type {
   ActivityCommit,
@@ -23,14 +24,7 @@ export class ReportService implements IReportService {
   ) {}
 
   static dayKey(d: Date, tz: string): string {
-    const parts = new Intl.DateTimeFormat('en-CA', {
-      timeZone: tz,
-      year: 'numeric',
-      month: '2-digit',
-      day: '2-digit',
-    }).formatToParts(d);
-    const get = (t: string) => parts.find((p) => p.type === t)?.value ?? '';
-    return `${get('year')}-${get('month')}-${get('day')}`;
+    return dates.dayKey(d, tz);
   }
 
   static resolveDay(raw: string | undefined, now: Date, tz: string): string {
@@ -59,7 +53,7 @@ export class ReportService implements IReportService {
     for (let i = 0; i < 62; i++) {
       days.push(cur);
       if (cur === toIso) return days;
-      cur = ReportService.shiftDay(cur, 1);
+      cur = dates.shiftDay(cur, 1);
     }
     throw new Error('Invalid range: too long');
   }
@@ -86,60 +80,15 @@ export class ReportService implements IReportService {
     return [ReportService.resolveDay(date, now, tz)];
   }
 
-  private static tzOffsetMs(at: Date, tz: string): number {
-    const dtf = new Intl.DateTimeFormat('en-US', {
-      timeZone: tz,
-      hour12: false,
-      year: 'numeric',
-      month: '2-digit',
-      day: '2-digit',
-      hour: '2-digit',
-      minute: '2-digit',
-      second: '2-digit',
-    });
-    const parts = dtf.formatToParts(at);
-    const get = (t: string) => parts.find((p) => p.type === t)?.value ?? '0';
-    const asUTC = Date.UTC(
-      Number(get('year')),
-      Number(get('month')) - 1,
-      Number(get('day')),
-      Number(get('hour')) % 24,
-      Number(get('minute')),
-      Number(get('second')),
-    );
-    return asUTC - at.getTime();
-  }
-
-  private static wallToUtc(day: string, hm: string, tz: string): Date {
-    const [y, m, d] = day.split('-').map(Number);
-    const [h, min] = hm.split(':').map(Number);
-    let guess = new Date(Date.UTC(y, m - 1, d, h, min, 0));
-    for (let i = 0; i < 2; i++) {
-      guess = new Date(
-        Date.UTC(y, m - 1, d, h, min, 0) - ReportService.tzOffsetMs(guess, tz),
-      );
-    }
-    return guess;
-  }
-
-  private static shiftDay(day: string, delta: number): string {
-    const [y, m, d] = day.split('-').map(Number);
-    const dt = new Date(Date.UTC(y, m - 1, d + delta));
-    return dt.toISOString().slice(0, 10);
-  }
-
   static windowForDay(day: string, tz: string): RepoWindow {
-    return {
-      from: ReportService.wallToUtc(day, '00:00', tz),
-      to: ReportService.wallToUtc(ReportService.shiftDay(day, 1), '00:00', tz),
-    };
+    return dates.windowForDay(day, tz);
   }
 
   static yesterdayWindow(
     now: Date,
     tz: string,
   ): { day: string; win: RepoWindow } {
-    const day = ReportService.shiftDay(ReportService.dayKey(now, tz), -1);
+    const day = dates.shiftDay(ReportService.dayKey(now, tz), -1);
     return { day, win: ReportService.windowForDay(day, tz) };
   }
 

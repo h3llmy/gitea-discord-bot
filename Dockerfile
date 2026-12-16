@@ -14,6 +14,7 @@ RUN bun run build
 
 FROM base AS runtime
 ENV NODE_ENV=production
+EXPOSE 3000
 COPY --chown=bun:bun --from=deps /app/node_modules ./node_modules
 COPY --chown=bun:bun --from=build /app/dist ./dist
 COPY --chown=bun:bun package.json ./
