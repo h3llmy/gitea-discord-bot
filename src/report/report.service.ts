@@ -349,26 +349,55 @@ export class ReportService implements IReportService {
 
     const channels = [];
     for (const id of channelIds) {
-      const channel = await this.client.channels.fetch(id);
-      if (
-        !channel ||
-        (channel.type !== ChannelType.GuildText &&
-          channel.type !== ChannelType.GuildAnnouncement)
-      ) {
-        this.logger.error(`Report channel ${id} is not a text channel`);
-        throw new Error(`Report channel ${id} is not a text channel`);
+      try {
+        // allowUnknownGuild resolves the channel over REST even when its guild
+        // is not in the gateway cache yet (e.g. right after a reconnect).
+        const channel = await this.client.channels.fetch(id, {
+          allowUnknownGuild: true,
+        });
+        if (
+          !channel ||
+          (channel.type !== ChannelType.GuildText &&
+            channel.type !== ChannelType.GuildAnnouncement)
+        ) {
+          this.logger.error(
+            `Report channel ${id} is not a sendable text channel`,
+          );
+          continue;
+        }
+        channels.push(channel);
+      } catch (err) {
+        this.logger.error(
+          `Failed to fetch report channel ${id}: ${(err as Error).message}`,
+        );
       }
-      channels.push(channel);
+    }
+
+    if (channels.length === 0) {
+      throw new Error(
+        'No usable report channels. Use /report-config channel-set.',
+      );
     }
 
     const messages = await this.buildDailyMessages(day);
+    let delivered = 0;
     for (const channel of channels) {
-      for (const message of messages) {
-        await channel.send(message);
+      try {
+        for (const message of messages) {
+          await channel.send(message);
+        }
+        delivered += 1;
+        this.logger.log(
+          `Daily report for ${day} sent to channel ${channel.id}`,
+        );
+      } catch (err) {
+        this.logger.error(
+          `Failed to send daily report to channel ${channel.id}: ${(err as Error).message}`,
+        );
       }
     }
     this.logger.log(
-      `Daily report for ${day} sent: ${messages.length} message(s) to ${channels.length} channel(s)`,
+      `Daily report for ${day} finished: ${messages.length} message(s), ${delivered}/${channels.length} channel(s) delivered`,
     );
   }
 }
