@@ -22,7 +22,9 @@ export class ReportCron {
   })
   async handleDailyReport(): Promise<void> {
     if (!this.ready) {
-      this.logger.debug('Discord client not ready, skipping daily report');
+      this.logger.warn(
+        'Discord client not ready, skipping daily report. It will run at the next scheduled time after the bot is connected.',
+      );
       return;
     }
     try {

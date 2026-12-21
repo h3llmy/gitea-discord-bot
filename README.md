@@ -19,7 +19,10 @@ docker compose up -d --build
 docker compose logs -f bot
 ```
 
-SQLite lives in named volume `bot-data`. Stop with `docker compose down`.
+`./data` on the host is bind-mounted to `/app/data` in the container, so Docker shares
+the same SQLite database as local `bun` runs and data survives `docker compose down`.
+Stop with `docker compose down`. (The old empty named volume can be removed with
+`docker volume rm mls-bot_bot-data`.)
 
 ## REPL
 
@@ -41,7 +44,7 @@ docker compose run --rm repl             # production image
 The REPL boots the whole `AppModule`, so by default it does not open a second Discord
 gateway session and stops scheduled jobs after startup (a running bot keeps doing its
 work). Opt in with `REPL_DISCORD_LOGIN=true` or `REPL_ENABLE_CRON=true`. Command history
-is kept in `.nestjs_repl_history` (inside the `bot-data` volume in Docker).
+is kept in `.nestjs_repl_history` (in `./data` in Docker).
 
 ## Environment
 
