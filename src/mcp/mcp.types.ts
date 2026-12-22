@@ -1,3 +1,5 @@
+import type { UserRecord } from '../users/users.types.js';
+
 export type McpTransport = 'stdio' | 'http';
 
 export type McpServerConfig = {
@@ -78,6 +80,20 @@ export interface IMcpClientManager {
     args: Record<string, unknown>,
   ): Promise<McpCallResult>;
   disconnect(serverId: number): Promise<void>;
+}
+
+/**
+ * In-process tool provider exposed to the assistant without a real MCP
+ * server. Tools run with the asking user's own credentials, so they are
+ * only offered when a linked user is available.
+ */
+export interface IBuiltinGiteaTools {
+  listTools(): McpToolDefinition[];
+  callTool(
+    toolName: string,
+    args: Record<string, unknown>,
+    user: UserRecord,
+  ): Promise<McpCallResult>;
 }
 
 export type LlmToolCall = {
