@@ -155,6 +155,25 @@ export class ReportService implements IReportService {
     return htmlUrl ? `[#${number}](${htmlUrl})` : `#${number}`;
   }
 
+  /** Case-insensitive Gitea login comparison. */
+  static sameLogin(value: string | null | undefined, login: string): boolean {
+    return (value ?? '').toLowerCase() === login.toLowerCase();
+  }
+
+  /**
+   * A commit belongs to the user when Gitea resolved its author to their
+   * login, or — when the author is unresolved — when the git author name or
+   * email local part matches the login.
+   */
+  static authorMatches(c: ActivityCommit, login: string): boolean {
+    const target = login.toLowerCase();
+    const giteaLogin = c.author?.login?.toLowerCase();
+    if (giteaLogin) return giteaLogin === target;
+    const name = c.commit?.author?.name?.toLowerCase() ?? '';
+    const email = c.commit?.author?.email?.toLowerCase() ?? '';
+    return name === target || email === target || email.split('@')[0] === target;
+  }
+
   static buildEmbed(a: RepoDayActivity): EmbedBuilder {
     const opened = a.pulls.filter((p) => p.state === 'open');
     const merged = a.pulls.filter((p) => p.merged);
@@ -216,12 +235,13 @@ export class ReportService implements IReportService {
 
   /**
    * Commits of the primary branch plus commits still sitting on open pull
-   * request branches, deduplicated by sha.
+   * request branches, deduplicated by sha and restricted to the given author.
    */
   private async collectCommits(
     repo: string,
     win: RepoWindow,
     token: string,
+    login: string,
     ref?: string,
   ): Promise<ActivityCommit[]> {
     const bySha = new Map<string, ActivityCommit>();
@@ -232,7 +252,7 @@ export class ReportService implements IReportService {
       ref ? { ref, optional: true } : {},
     );
     for (const c of primary) bySha.set(c.sha, c);
-    if (ref) return [...bySha.values()];
+    if (ref) return [...bySha.values()].filter((c) => ReportService.authorMatches(c, login));
 
     const open = await this.gitea.listOpenPulls(repo, token);
     const heads = new Map<string, { repo: string; ref: string }>();
@@ -254,7 +274,7 @@ export class ReportService implements IReportService {
         bySha.set(c.sha, { ...c, ref: key });
       }
     }
-    return [...bySha.values()];
+    return [...bySha.values()].filter((c) => ReportService.authorMatches(c, login));
   }
 
   async collectDay(
@@ -271,15 +291,31 @@ export class ReportService implements IReportService {
       const repo = tracked.fullName;
       const ref = opts.branch ?? tracked.branch;
       const [commits, pulls, issues] = await Promise.all([
-        this.collectCommits(repo, win, token, ref),
+        this.collectCommits(repo, win, token, login, ref),
         this.gitea.listPulls(repo, win, token),
         this.gitea.listIssuesOnly(repo, win, token),
       ]);
-      if (commits.length + pulls.length + issues.length === 0) continue;
-      this.logger.debug(
-        `${repo} on ${day}: ${commits.length} commit(s), ${pulls.length} PR(s), ${issues.length} issue(s)`,
+      // Keep only activity the user owns: their commits plus PRs/issues they
+      // opened, so users tracking the same repo get distinct reports.
+      const ownPulls = pulls.filter((p) =>
+        ReportService.sameLogin(p.user?.login, login),
       );
-      out.push({ repo, day, login, branch: ref, commits, pulls, issues });
+      const ownIssues = issues.filter((i) =>
+        ReportService.sameLogin(i.user?.login, login),
+      );
+      if (commits.length + ownPulls.length + ownIssues.length === 0) continue;
+      this.logger.debug(
+        `${repo} on ${day}: ${commits.length} commit(s), ${ownPulls.length} PR(s), ${ownIssues.length} issue(s) for ${login}`,
+      );
+      out.push({
+        repo,
+        day,
+        login,
+        branch: ref,
+        commits,
+        pulls: ownPulls,
+        issues: ownIssues,
+      });
     }
     return out;
   }

@@ -445,6 +445,47 @@ describe('commitLine', () => {
   });
 });
 
+describe('authorMatches', () => {
+  const base = { sha: 'a', created: '2026-10-11T05:00:00Z' };
+
+  it('matches the gitea-resolved login over the git name', () => {
+    expect(
+      ReportService.authorMatches(
+        { ...base, commit: { author: { name: 'wahyu.pratama' } }, author: { login: 'alice' } },
+        'Alice',
+      ),
+    ).toBe(true);
+    expect(
+      ReportService.authorMatches(
+        { ...base, commit: { author: { name: 'alice' } }, author: { login: 'bob' } },
+        'alice',
+      ),
+    ).toBe(false);
+  });
+
+  it('falls back to git author name, email or email local part', () => {
+    expect(
+      ReportService.authorMatches(
+        { ...base, commit: { author: { name: 'Alice' } } },
+        'alice',
+      ),
+    ).toBe(true);
+    expect(
+      ReportService.authorMatches(
+        { ...base, commit: { author: { name: 'other', email: 'alice@corp.dev' } } },
+        'alice',
+      ),
+    ).toBe(true);
+    expect(
+      ReportService.authorMatches(
+        { ...base, commit: { author: { name: 'bob', email: 'bob@corp.dev' } } },
+        'alice',
+      ),
+    ).toBe(false);
+    expect(ReportService.authorMatches({ ...base }, 'alice')).toBe(false);
+  });
+});
+
 describe('collectDay', () => {
   const main: GiteaCommit = {
     sha: 'a',
@@ -454,7 +495,7 @@ describe('collectDay', () => {
   const branchOnly: GiteaCommit = {
     sha: 'b',
     created: '2026-10-11T06:00:00Z',
-    commit: { message: 'on branch', author: { name: 'bob' } },
+    commit: { message: 'on branch', author: { name: 'alice' } },
   };
   const openPr: GiteaPull = {
     number: 1,
@@ -477,12 +518,14 @@ describe('collectDay', () => {
   function makeService(
     listCommits: IGiteaService['listCommits'],
     listOpenPulls: IGiteaService['listOpenPulls'] = async () => [openPr],
+    listPulls: IGiteaService['listPulls'] = async () => [],
+    listIssuesOnly: IGiteaService['listIssuesOnly'] = async () => [],
   ): ReportService {
     const gitea: IGiteaService = {
       listCommits,
       listOpenPulls,
-      listPulls: async () => [],
-      listIssuesOnly: async () => [],
+      listPulls,
+      listIssuesOnly,
     };
     return new ReportService(null as unknown as Client, gitea, null as never, {
       setChannel: async () => undefined,
@@ -554,6 +597,91 @@ describe('collectDay', () => {
       ref: 'develop',
       optional: true,
     });
+  });
+
+  it('keeps only commits authored by the reporting user', async () => {
+    const others: GiteaCommit = {
+      sha: 'c',
+      created: '2026-10-11T07:00:00Z',
+      commit: { message: 'by bob', author: { name: 'bob' } },
+      author: { login: 'bob' },
+    };
+    const svc = makeService(
+      async (_repo, _win, _token, query) =>
+        query?.ref === 'feature/x' ? [main, branchOnly] : [main, others],
+      async () => [openPr],
+    );
+    const out = await svc.collectDay(
+      '2026-10-11',
+      [{ fullName: 'owner/repo' }],
+      'tok',
+      'alice',
+    );
+    expect(out).toHaveLength(1);
+    expect(out[0].commits.map((c) => c.sha)).toEqual(['a', 'b']);
+  });
+
+  it('keeps only PRs and issues opened by the reporting user', async () => {
+    const bobPr: GiteaPull = {
+      ...openPr,
+      number: 2,
+      title: 'bob pr',
+      user: { login: 'bob' },
+    };
+    const aliceIssue = {
+      number: 7,
+      title: 'alice bug',
+      state: 'open',
+      created_at: '2026-10-11T04:00:00Z',
+      closed_at: null,
+      user: { login: 'alice' },
+    };
+    const bobIssue = {
+      number: 8,
+      title: 'bob bug',
+      state: 'open',
+      created_at: '2026-10-11T04:30:00Z',
+      closed_at: null,
+      user: { login: 'bob' },
+    };
+    const svc = makeService(
+      async () => [main],
+      async () => [openPr],
+      async () => [openPr, bobPr],
+      async () => [aliceIssue, bobIssue],
+    );
+    const out = await svc.collectDay(
+      '2026-10-11',
+      [{ fullName: 'owner/repo' }],
+      'tok',
+      'alice',
+    );
+    expect(out).toHaveLength(1);
+    expect(out[0].pulls.map((p) => p.number)).toEqual([1]);
+    expect(out[0].issues.map((i) => i.number)).toEqual([7]);
+  });
+
+  it('skips the repo when the user has no activity in it', async () => {
+    const others: GiteaCommit = {
+      sha: 'c',
+      created: '2026-10-11T07:00:00Z',
+      commit: { message: 'by bob', author: { name: 'bob' } },
+      author: { login: 'bob' },
+    };
+    const bobPr: GiteaPull = {
+      ...openPr,
+      number: 2,
+      title: 'bob pr',
+      user: { login: 'bob' },
+    };
+    const svc = makeService(async () => [others], async () => [bobPr]);
+    const out = await svc.collectDay(
+      '2026-10-11',
+      [{ fullName: 'owner/repo' }],
+      'tok',
+      'alice',
+    );
+    expect(out).toHaveLength(0);
   });
 });
 
