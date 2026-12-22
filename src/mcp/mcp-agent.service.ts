@@ -2,7 +2,15 @@ import { Inject, Injectable, Logger } from '@nestjs/common';
 import { McpClientManager } from './mcp-client.manager.js';
 import { McpLlmService } from './mcp-llm.service.js';
 import { McpServerSettingsService } from './mcp-server-settings.service.js';
+import {
+  BUILTIN_SERVER_ID,
+  BUILTIN_SERVER_NAME,
+  BuiltinGiteaTools,
+} from './builtin-gitea.service.js';
+import { UsersService } from '../users/users.service.js';
+import type { IUsersService, UserRecord } from '../users/users.types.js';
 import type {
+  IBuiltinGiteaTools,
   IMcpClientManager,
   IMcpLlmService,
   IMcpServerSettingsService,
@@ -27,8 +35,9 @@ const SYSTEM_PROMPT = [
   '- If no tools are available, answer the question directly as a normal chat assistant.',
 ].join('\n');
 
-const MAX_ROUNDS = 20;
-const MAX_TOOL_CALLS = 100;
+// Exported so tests stay in sync with the README-documented limits.
+export const MAX_ROUNDS = 20;
+export const MAX_TOOL_CALLS = 100;
 const MAX_TOOL_OUTPUT = 4000;
 const HISTORY_LIMIT = 20;
 const HISTORY_TTL_MS = 60 * 60_000;
@@ -87,10 +96,9 @@ function truncate(text: string, max: number): string {
   return text.length <= max ? text : `${text.slice(0, max)}… (truncated)`;
 }
 
-type ToolEntry = {
-  server: McpServerConfig;
-  tool: McpToolDefinition;
-};
+type ToolEntry =
+  | { kind: 'mcp'; server: McpServerConfig; tool: McpToolDefinition }
+  | { kind: 'builtin'; tool: McpToolDefinition };
 
 @Injectable()
 export class McpAgentService {
@@ -105,6 +113,9 @@ export class McpAgentService {
     private readonly settings: IMcpServerSettingsService,
     @Inject(McpClientManager) private readonly mcp: IMcpClientManager,
     @Inject(McpLlmService) private readonly llm: IMcpLlmService,
+    @Inject(UsersService) private readonly users: IUsersService,
+    @Inject(BuiltinGiteaTools)
+    private readonly giteaTools: IBuiltinGiteaTools,
   ) {}
 
   private key(guildId: string, channelId: string, userId: string): string {
@@ -158,7 +169,9 @@ export class McpAgentService {
         server.enabled &&
         (!options.serverName || server.name === options.serverName),
     );
-    if (options.serverName && servers.length === 0) {
+    // "gitea" may refer to the built-in provider instead of a configured server.
+    const builtinOnly = options.serverName === BUILTIN_SERVER_NAME;
+    if (options.serverName && servers.length === 0 && !builtinOnly) {
       throw new Error(
         `MCP server "${options.serverName}" is not configured or is disabled.`,
       );
@@ -173,7 +186,7 @@ export class McpAgentService {
         for (const tool of tools) {
           let name = toToolName(server.name, tool.name);
           if (toolIndex.has(name)) name = `${name}_${server.id}`;
-          toolIndex.set(name, { server, tool });
+          toolIndex.set(name, { kind: 'mcp', server, tool });
           llmTools.push({
             name,
             description: `[${server.name}] ${tool.description ?? tool.name}`,
@@ -194,14 +207,45 @@ export class McpAgentService {
       );
     }
 
+    const user = await this.users.getUser(options.userId);
+    // Built-in Gitea tools run with the asking user's own token, so they are
+    // only offered to linked users and only without a server restriction.
+    const builtinAvailable =
+      user !== undefined && (!options.serverName || options.serverName === BUILTIN_SERVER_NAME);
+    if (builtinAvailable && user) {
+      for (const tool of this.giteaTools.listTools()) {
+        let name = toToolName(BUILTIN_SERVER_NAME, tool.name);
+        if (toolIndex.has(name)) name = `${name}_${BUILTIN_SERVER_ID}`;
+        toolIndex.set(name, { kind: 'builtin', tool });
+        llmTools.push({
+          name,
+          description: `[${BUILTIN_SERVER_NAME}] ${tool.description ?? tool.name}`,
+          parameters: tool.inputSchema,
+        });
+      }
+    }
+
+    const notes: string[] = [];
+    if (unavailable.length > 0) {
+      notes.push(`Unavailable MCP servers: ${unavailable.join('; ')}`);
+    }
+    if (user) {
+      notes.push(
+        user.repos.length > 0
+          ? `Gitea context: the user linked Gitea account "${user.giteaLogin}" and tracks these repositories: ${user.repos.map((repo) => repo.fullName).join(', ')}.`
+          : `Gitea context: the user linked Gitea account "${user.giteaLogin}" but tracks no repositories yet.`,
+      );
+    } else {
+      notes.push(
+        'Gitea tools are unavailable: this user has not linked a Gitea account yet (they can run /gitea connect).',
+      );
+    }
+
     const key = this.key(options.guildId, options.channelId, options.userId);
     const messages: LlmMessage[] = [];
     messages.push({
       role: 'system',
-      content:
-        unavailable.length > 0
-          ? `${SYSTEM_PROMPT}\nUnavailable MCP servers: ${unavailable.join('; ')}`
-          : SYSTEM_PROMPT,
+      content: notes.length > 0 ? `${SYSTEM_PROMPT}\n${notes.join('\n')}` : SYSTEM_PROMPT,
     });
     messages.push(...this.history(key));
     messages.push({ role: 'user', content: options.prompt });
@@ -229,7 +273,7 @@ export class McpAgentService {
           result = 'Error: tool call limit reached.';
         } else {
           toolCalls++;
-          result = await this.execute(entry, call, options);
+          result = await this.execute(entry, call, options, user);
         }
         messages.push({
           role: 'tool',
@@ -248,22 +292,25 @@ export class McpAgentService {
     entry: ToolEntry,
     call: LlmToolCall,
     options: McpAskOptions,
+    user: UserRecord | undefined,
   ): Promise<string> {
     const args = parseToolArguments(call.arguments);
     if (!args) {
       return 'Error: tool arguments were not a valid JSON object.';
     }
+    const serverName =
+      entry.kind === 'builtin' ? BUILTIN_SERVER_NAME : entry.server.name;
     if (requiresConfirmation(entry.tool.annotations)) {
       let allowed = false;
       try {
         allowed = await options.confirm({
-          serverName: entry.server.name,
+          serverName,
           toolName: entry.tool.name,
           arguments: args,
         });
       } catch (err) {
         this.logger.warn(
-          `Confirmation failed for ${entry.server.name}/${entry.tool.name}: ${(err as Error).message}`,
+          `Confirmation failed for ${serverName}/${entry.tool.name}: ${(err as Error).message}`,
         );
       }
       if (!allowed) {
@@ -271,6 +318,17 @@ export class McpAgentService {
       }
     }
     try {
+      if (entry.kind === 'builtin') {
+        if (!user) {
+          return 'Tool error: Gitea tools require a linked Gitea account (/gitea connect).';
+        }
+        const result = await this.giteaTools.callTool(
+          entry.tool.name,
+          args,
+          user,
+        );
+        return result.isError ? `Tool error: ${result.text}` : result.text;
+      }
       const result = await this.mcp.callTool(
         entry.server,
         entry.tool.name,
@@ -279,7 +337,7 @@ export class McpAgentService {
       return result.isError ? `Tool error: ${result.text}` : result.text;
     } catch (err) {
       this.logger.warn(
-        `Tool ${entry.server.name}/${entry.tool.name} failed: ${(err as Error).message}`,
+        `Tool ${serverName}/${entry.tool.name} failed: ${(err as Error).message}`,
       );
       return `Tool failed: ${(err as Error).message}`;
     }

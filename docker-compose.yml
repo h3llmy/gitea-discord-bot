@@ -8,7 +8,7 @@ services:
     ports:
       - '${WEBHOOK_PORT:-3000}:3000'
     volumes:
-      - bot-data:/app/data
+      - ./data:/app/data
     restart: unless-stopped
 
   # Interactive REPL into the production build:
@@ -23,9 +23,6 @@ services:
     stdin_open: true
     tty: true
     volumes:
-      - bot-data:/app/data
+      - ./data:/app/data
     command: ['bun', 'dist/repl.js']
     profiles: ['repl', 'dev']
-
-volumes:
-  bot-data:

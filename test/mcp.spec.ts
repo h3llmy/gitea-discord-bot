@@ -10,6 +10,8 @@ import {
   parseKeyValues,
 } from '../src/mcp/mcp-server-settings.service.js';
 import {
+  MAX_ROUNDS,
+  MAX_TOOL_CALLS,
   McpAgentService,
   chunkText,
   parseToolArguments,
@@ -17,6 +19,7 @@ import {
   toToolName,
 } from '../src/mcp/mcp-agent.service.js';
 import type {
+  IBuiltinGiteaTools,
   IMcpClientManager,
   IMcpLlmService,
   IMcpServerSettingsService,
@@ -26,6 +29,7 @@ import type {
   McpServerConfig,
   McpToolDefinition,
 } from '../src/mcp/mcp.types.js';
+import type { IUsersService, UserRecord } from '../src/users/users.types.js';
 
 const key = randomBytes(32);
 
@@ -129,11 +133,35 @@ function scriptedLlm(responses: LlmResponse[]): IMcpLlmService {
   };
 }
 
+export function makeUser(overrides: Partial<UserRecord> = {}): UserRecord {
+  return {
+    discordId: 'u1',
+    giteaLogin: 'helmi',
+    giteaToken: 'token-1',
+    repos: [{ fullName: 'team/app' }],
+    ...overrides,
+  };
+}
+
+function makeUsers(options: { user?: UserRecord }): IUsersService {
+  const user = options.user;
+  return {
+    register: vi.fn(),
+    getUser: vi.fn(async () => user),
+    addRepo: vi.fn(),
+    removeRepo: vi.fn(),
+    listRepos: vi.fn(async () => user?.repos ?? []),
+    listAllUsers: vi.fn(async () => (user ? [user] : [])),
+  };
+}
+
 function makeAgent(options: {
   llm: IMcpLlmService;
   servers?: McpServerConfig[];
   tools?: McpToolDefinition[];
   callTool?: IMcpClientManager['callTool'];
+  user?: UserRecord;
+  builtin?: IBuiltinGiteaTools;
 }) {
   const servers = options.servers ?? [makeServer()];
   const settings: IMcpServerSettingsService = {
@@ -166,10 +194,23 @@ function makeAgent(options: {
     callTool,
     disconnect: vi.fn(),
   };
+  const builtin: IBuiltinGiteaTools =
+    options.builtin ??
+    ({
+      listTools: vi.fn(() => []),
+      callTool: vi.fn(),
+    } as unknown as IBuiltinGiteaTools);
   return {
-    agent: new McpAgentService(settings, mcp, options.llm),
+    agent: new McpAgentService(
+      settings,
+      mcp,
+      options.llm,
+      makeUsers(options),
+      builtin,
+    ),
     mcp,
     callTool,
+    builtin,
   };
 }
 
@@ -250,7 +291,7 @@ describe('mcp agent loop', () => {
       toolCalls: [{ id: 'c1', name: 'gitea__get_issue', arguments: '{}' }],
     };
     const llm = scriptedLlm([
-      ...Array.from({ length: 8 }, () => toolCall),
+      ...Array.from({ length: MAX_ROUNDS }, () => toolCall),
       { content: 'After.', toolCalls: [] },
     ]);
     const { agent } = makeAgent({ llm });
@@ -259,8 +300,8 @@ describe('mcp agent loop', () => {
     await agent.ask(options);
     await agent.ask(options);
 
-    // First ask used 8 chat calls, so this is the first call of the second ask.
-    const secondAskMessages = vi.mocked(llm.chat).mock.calls[8][0];
+    // First ask used MAX_ROUNDS chat calls, so this is the first call of the second ask.
+    const secondAskMessages = vi.mocked(llm.chat).mock.calls[MAX_ROUNDS][0];
     expect(secondAskMessages.some((m) => m.role === 'assistant')).toBe(false);
   });
 
@@ -330,7 +371,8 @@ describe('mcp agent loop', () => {
     const answer = await agent.ask(askOptions());
 
     expect(answer).toContain('Stopped after too many tool calls');
-    expect(callTool).toHaveBeenCalledTimes(8);
+    expect(callTool).toHaveBeenCalledTimes(MAX_ROUNDS);
+    expect(MAX_TOOL_CALLS).toBeGreaterThan(MAX_ROUNDS);
   });
 
   it('chats without any MCP server configured', async () => {
@@ -358,6 +400,164 @@ describe('mcp agent loop', () => {
     const { agent: noLlm } = makeAgent({ llm: unconfigured });
     await expect(noLlm.ask(askOptions())).rejects.toThrow(
       'LLM is not configured',
+    );
+  });
+});
+
+describe('builtin gitea tools in the agent loop', () => {
+  function makeBuiltin(): IBuiltinGiteaTools {
+    return {
+      listTools: vi.fn(() => [
+        {
+          name: 'list_pulls',
+          description: 'List pull requests',
+          inputSchema: { type: 'object' },
+          annotations: { readOnlyHint: true },
+        },
+      ]),
+      callTool: vi.fn(async () => ({ text: 'PR #1 merged', isError: false })),
+    };
+  }
+
+  it('registers builtin tools for a linked user and runs them without confirmation', async () => {
+    const user = makeUser();
+    const builtin = makeBuiltin();
+    const llm = scriptedLlm([
+      {
+        toolCalls: [
+          { id: 'c1', name: 'gitea__list_pulls', arguments: '{"repo":"a/b"}' },
+        ],
+      },
+      { content: 'PR #1 is merged.', toolCalls: [] },
+    ]);
+    const confirm = vi.fn(async () => true);
+    const { agent, callTool } = makeAgent({ llm, user, builtin });
+
+    const answer = await agent.ask({ ...askOptions(confirm) });
+
+    expect(answer).toBe('PR #1 is merged.');
+    expect(builtin.callTool).toHaveBeenCalledWith(
+      'list_pulls',
+      { repo: 'a/b' },
+      user,
+    );
+    expect(callTool).not.toHaveBeenCalled();
+    expect(confirm).not.toHaveBeenCalled();
+  });
+
+  it('returns builtin tool errors as tool output', async () => {
+    const builtin = makeBuiltin();
+    vi.mocked(builtin.callTool).mockResolvedValue({
+      text: 'repo must be a full name like "owner/repo".',
+      isError: true,
+    });
+    const llm = scriptedLlm([
+      {
+        toolCalls: [{ id: 'c1', name: 'gitea__list_pulls', arguments: '{}' }],
+      },
+      { content: 'Need a repo.', toolCalls: [] },
+    ]);
+    const { agent } = makeAgent({ llm, user: makeUser(), builtin });
+
+    const answer = await agent.ask(askOptions());
+
+    expect(answer).toBe('Need a repo.');
+  });
+
+  it('does not register builtin tools for unlinked users and hints in the system prompt', async () => {
+    const llm = scriptedLlm([{ content: 'Plain chat.', toolCalls: [] }]);
+    const { agent, builtin } = makeAgent({ llm, builtin: makeBuiltin() });
+
+    await agent.ask(askOptions());
+
+    expect(builtin.listTools).not.toHaveBeenCalled();
+    expect(builtin.callTool).not.toHaveBeenCalled();
+    const system = vi
+      .mocked(llm.chat)
+      .mock.calls[0][0].find((message) => message.role === 'system');
+    expect(system?.content).toContain('/gitea connect');
+  });
+
+  it('adds linked Gitea context to the system prompt', async () => {
+    const llm = scriptedLlm([{ content: 'Ok.', toolCalls: [] }]);
+    const { agent } = makeAgent({
+      llm,
+      user: makeUser({
+        giteaLogin: 'helmi',
+        repos: [{ fullName: 'team/app' }, { fullName: 'team/web', branch: 'main' }],
+      }),
+    });
+
+    await agent.ask(askOptions());
+
+    const system = vi
+      .mocked(llm.chat)
+      .mock.calls[0][0].find((message) => message.role === 'system');
+    expect(system?.content).toContain('helmi');
+    expect(system?.content).toContain('team/app, team/web');
+  });
+
+  it('keeps builtin tools out when the run is restricted to another server', async () => {
+    const llm = scriptedLlm([{ content: 'Notion only.', toolCalls: [] }]);
+    const { agent, builtin } = makeAgent({
+      llm,
+      servers: [makeServer({ name: 'notion' })],
+      user: makeUser(),
+      builtin: makeBuiltin(),
+    });
+
+    await agent.ask({ ...askOptions(), serverName: 'notion' });
+
+    expect(builtin.listTools).not.toHaveBeenCalled();
+  });
+
+  it('runs builtin-only when restricted to gitea with no configured server', async () => {
+    const builtin = makeBuiltin();
+    const llm = scriptedLlm([
+      {
+        toolCalls: [
+          { id: 'c1', name: 'gitea__list_pulls', arguments: '{"repo":"a/b"}' },
+        ],
+      },
+      { content: 'Here you go.', toolCalls: [] },
+    ]);
+    const { agent, callTool } = makeAgent({
+      llm,
+      servers: [],
+      user: makeUser(),
+      builtin,
+    });
+
+    const answer = await agent.ask({ ...askOptions(), serverName: 'gitea' });
+
+    expect(answer).toBe('Here you go.');
+    expect(builtin.callTool).toHaveBeenCalledTimes(1);
+    expect(callTool).not.toHaveBeenCalled();
+  });
+
+  it('suffixes builtin tool names colliding with a configured server', async () => {
+    const builtin = makeBuiltin();
+    const llm = scriptedLlm([
+      {
+        toolCalls: [
+          { id: 'c1', name: 'gitea__list_pulls_0', arguments: '{"repo":"a/b"}' },
+        ],
+      },
+      { content: 'Done.', toolCalls: [] },
+    ]);
+    const { agent } = makeAgent({
+      llm,
+      tools: [{ name: 'list_pulls', inputSchema: { type: 'object' } }],
+      user: makeUser(),
+      builtin,
+    });
+
+    await agent.ask(askOptions());
+
+    expect(builtin.callTool).toHaveBeenCalledWith(
+      'list_pulls',
+      { repo: 'a/b' },
+      makeUser(),
     );
   });
 });

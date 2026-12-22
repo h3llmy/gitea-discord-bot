@@ -38,7 +38,8 @@ export class AiCommands {
   @UseInterceptors(McpServerAutocompleteInterceptor)
   @Subcommand({
     name: 'ask',
-    description: 'Chat with the AI assistant (uses MCP tools when configured)',
+    description:
+      "Chat with the AI assistant (uses MCP tools and your linked Gitea account's repos)",
   })
   public async onAsk(
     @Context() [interaction]: SlashCommandContext,

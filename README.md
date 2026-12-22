@@ -253,8 +253,14 @@ are ephemeral.
 
 Tools that are not explicitly annotated read-only (or explicitly non-destructive) ask for
 confirmation with a Run/Cancel button before they execute, so the assistant can read data
-freely but needs your click to change anything. The agent loop is capped at 8 rounds and 20
+freely but needs your click to change anything. The agent loop is capped at 20 rounds and 100
 tool calls per question.
+
+Built-in Gitea tools: users who linked their account with `/gitea connect` also get read-only
+Gitea tools (`tracked_repos`, `list_pulls`, `list_commits`, `list_issues`) that run with their
+own Gitea token, so no MCP server registration is needed and they only see what the token can
+access. They respect the repos tracked with `/gitea add`. Add `[server] gitea` to restrict a
+question to these tools.
 
 ## Scripts
 
