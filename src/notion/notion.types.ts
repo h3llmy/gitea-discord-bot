@@ -37,6 +37,68 @@ export type NotionDigest = {
 
 export type WebhookResult = 'stored' | 'verification';
 
+export type NotionPageCandidate = {
+  id: string;
+  text: string;
+};
+
+export type NotionGitMappingRecord = {
+  repo: string;
+  branch: string;
+  status: string;
+};
+
+export type GiteaSyncFailure = {
+  pageId?: string;
+  key?: string;
+  error: string;
+};
+
+export type GiteaSyncSummary = {
+  result: 'ignored' | 'no-ticket-references' | 'processed';
+  repo?: string;
+  branch?: string;
+  targetStatus?: string;
+  updated: string[];
+  unchanged: string[];
+  unresolvedKeys: string[];
+  failed: GiteaSyncFailure[];
+  reason?: string;
+};
+
+export interface INotionApiService {
+  updateStatus(
+    pageId: string,
+    propertyName: string,
+    value: string,
+  ): Promise<'updated' | 'unchanged'>;
+  searchPages(query: string): Promise<NotionPageCandidate[]>;
+  queryDatabase(databaseId: string): Promise<NotionPageCandidate[]>;
+}
+
+export interface INotionGitMapService {
+  setMapping(
+    repo: string,
+    branch: string,
+    status: string,
+  ): Promise<'created' | 'updated'>;
+  removeMapping(repo: string, branch: string): Promise<boolean>;
+  clearMappings(repo: string): Promise<number>;
+  listMappings(repo?: string): Promise<NotionGitMappingRecord[]>;
+  resolveStatus(
+    repo: string | undefined,
+    branch: string,
+  ): Promise<string | undefined>;
+}
+
+export interface INotionGitService {
+  handle(
+    payload: unknown,
+    rawBody: Buffer,
+    signature?: string,
+  ): Promise<GiteaSyncSummary>;
+}
+
 export interface INotionWebhookService {
   handle(
     payload: unknown,

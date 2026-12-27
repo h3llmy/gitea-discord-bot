@@ -56,9 +56,13 @@ is kept in `.nestjs_repl_history` (in `./data` in Docker).
 | `REPORT_TZ` | no | Timezone for day boundaries, default `UTC` |
 | `DB_PATH` | no | SQLite path, default `data/bot.sqlite` |
 | `ENCRYPTION_KEY` | yes | 64 hex chars. Generate: `openssl rand -hex 32` |
-| `WEBHOOK_PORT` | no | HTTP port for the Notion webhook, default `3000` |
+| `WEBHOOK_PORT` | no | HTTP port for the Notion and Gitea webhooks, default `3000` |
 | `NOTION_WEBHOOK_SECRET` | no | Notion verification token. When set, requests must carry a valid `X-Notion-Signature` |
 | `NOTION_DIGEST_CRON` | no | Weekly digest schedule, default `0 8 * * 1` (Monday 08:00) |
+| `NOTION_TOKEN` | for git sync | Notion integration token. The webhook digest does not need it; Gitea → Notion status sync does |
+| `GITEA_WEBHOOK_SECRET` | no | Gitea webhook secret. When set, `POST /webhooks/gitea` requires a valid `X-Gitea-Signature` |
+| `NOTION_STATUS_PROPERTY` | no | Notion page property updated by git sync, default `Status` |
+| `NOTION_DATABASE_ID` | no | Optional Notion database id used to resolve ticket keys that are not in a page title |
 | `SMTP_HOST` / `SMTP_PORT` | for digest | SMTP server, port defaults to `587` |
 | `SMTP_USER` / `SMTP_PASS` | no | SMTP credentials, omit for unauthenticated servers |
 | `SMTP_SECURE` | no | `true` for implicit TLS (usually port 465), default `false` |
@@ -72,7 +76,6 @@ is kept in `.nestjs_repl_history` (in `./data` in Docker).
 
 Note: the daily report channel is configured in Discord with
 `/report-config channel-set`, not through `.env`.
-`NOTION_TOKEN` is reserved for future Notion API use; the webhook digest does not need it.
 
 ## Commands
 
@@ -198,6 +201,65 @@ List the receivers configured for this server.
 ### `/notion receiver-clear`
 
 Remove all receivers from this server (requires Manage Server).
+
+### `/notion git-map-set <repo> <branch> <status>`
+
+Map a branch of one repository (`owner/name`) to a Notion Status value, overriding the default
+mapping for that repository and branch (requires Manage Server). Example:
+`/notion git-map-set repo:acme/web branch:production status:Live`.
+
+### `/notion git-map-remove <repo> <branch>`
+
+Remove one custom mapping; the default mapping applies again (requires Manage Server).
+
+### `/notion git-map-clear <repo>`
+
+Remove all custom mappings for a repository (requires Manage Server).
+
+### `/notion git-map-list [repo]`
+
+List custom mappings, all repositories or one, with the default mappings shown at the bottom.
+
+## Gitea → Notion ticket status sync
+
+When code is pushed to or merged into a deployment branch, the bot updates the Status of the
+linked Notion tickets.
+
+**Webhook URL** to configure in Gitea: `POST http://<host>:<WEBHOOK_PORT>/webhooks/gitea`
+(`application/json`). In Gitea repository settings → Webhooks → Add Webhook → Gitea, set:
+
+- Target URL: `http://<host>:<WEBHOOK_PORT>/webhooks/gitea`
+- HTTP Content Type: `application/json`
+- Secret: the value of `GITEA_WEBHOOK_SECRET` (recommended)
+- Events: **Push** and **Pull Request**
+
+Branch mapping:
+
+- Default mapping: `dev` → `Develop`, `staging` → `Staging`, `master` → `Production`,
+  `main` → `Production`.
+- A repository can override individual branches with `/notion git-map-set`. A custom mapping
+  for `(repo, branch)` wins over the default; unmapped branches fall back to the defaults.
+  Other repositories are unaffected.
+- Only pushes to branches and merged pull requests are handled. Tags, open pull requests and
+  closed-unmerged pull requests are ignored.
+
+Ticket matching: the commit messages (push) or pull request title/body/head branch (merge)
+must contain either:
+
+- a Notion page URL or page id (32-char hex or dashed UUID), or
+- a ticket key like `MLS-123`; the bot looks it up in the local Notion ticket mirror, then in
+  Notion by page title, then in `NOTION_DATABASE_ID` when configured.
+
+The Notion integration behind `NOTION_TOKEN` must have access to the ticket pages. The target
+property (`NOTION_STATUS_PROPERTY`, default `Status`) must be a Notion `status` or `select`
+property and contain options named `Develop`, `Staging`, and `Production` (or whatever custom
+values you map with `/notion git-map-set`). A successful update also updates the matching row in
+the local `notion_tickets` table used by the weekly digest.
+
+Example: a push to `dev` with commit message `feat: MLS-123 fix login` sets the status of the
+Notion page titled `MLS-123 Fix login` to `Develop`. A merge of a PR titled
+`feat: fix login` from branch `feat/MLS-123` into `master` sets it to `Production` even when
+the title itself has no key.
 
 ## MCP assistant
 
