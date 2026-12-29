@@ -6,6 +6,11 @@ import { UsersService } from '../users/users.service.js';
 import type { IUsersService, TrackedRepo } from '../users/users.types.js';
 import * as dates from '../shared/date.js';
 import type { RepoWindow } from '../gitea/gitea.types.js';
+import { NotionTicketStatusHistoryService } from '../notion/notion-ticket-status-history.service.js';
+import type {
+  INotionTicketStatusHistoryService,
+  NotionTicketStatusChangeRecord,
+} from '../notion/notion.types.js';
 import { ReportSettingsService } from './report-settings.service.js';
 import type {
   ActivityCommit,
@@ -13,6 +18,7 @@ import type {
   IReportSettingsService,
   RepoDayActivity,
   ReportOptions,
+  TicketDayChanges,
 } from './report.types.js';
 
 type ReportMessage = { content: string } | { embeds: EmbedBuilder[] };
@@ -28,6 +34,8 @@ export class ReportService implements IReportService {
     @Inject(UsersService) private readonly users: IUsersService,
     @Inject(ReportSettingsService)
     private readonly settings: IReportSettingsService,
+    @Inject(NotionTicketStatusHistoryService)
+    private readonly history: INotionTicketStatusHistoryService,
   ) {}
 
   static dayKey(d: Date, tz: string): string {
@@ -171,7 +179,33 @@ export class ReportService implements IReportService {
     if (giteaLogin) return giteaLogin === target;
     const name = c.commit?.author?.name?.toLowerCase() ?? '';
     const email = c.commit?.author?.email?.toLowerCase() ?? '';
-    return name === target || email === target || email.split('@')[0] === target;
+    return (
+      name === target || email === target || email.split('@')[0] === target
+    );
+  }
+
+  static ticketChangeLine(change: NotionTicketStatusChangeRecord): string {
+    const title = change.title.trim() || change.ticketId;
+    const where = change.repo
+      ? ` (${[change.repo, change.branch].filter(Boolean).join(', ')})`
+      : ' (Notion)';
+    return `${title}: ${change.fromStatus} → ${change.toStatus}${where}`;
+  }
+
+  static buildTicketChangeEmbed(
+    day: string,
+    changes: NotionTicketStatusChangeRecord[],
+  ): EmbedBuilder {
+    return new EmbedBuilder()
+      .setTitle(`Ticket status changes — ${ReportService.formatDay(day)}`)
+      .addFields(
+        ...ReportService.sectionFields(
+          'Tickets',
+          changes.map((change) => ReportService.ticketChangeLine(change)),
+          changes.length,
+        ),
+      )
+      .setTimestamp(new Date());
   }
 
   static buildEmbed(a: RepoDayActivity): EmbedBuilder {
@@ -252,7 +286,10 @@ export class ReportService implements IReportService {
       ref ? { ref, optional: true } : {},
     );
     for (const c of primary) bySha.set(c.sha, c);
-    if (ref) return [...bySha.values()].filter((c) => ReportService.authorMatches(c, login));
+    if (ref)
+      return [...bySha.values()].filter((c) =>
+        ReportService.authorMatches(c, login),
+      );
 
     const open = await this.gitea.listOpenPulls(repo, token);
     const heads = new Map<string, { repo: string; ref: string }>();
@@ -274,7 +311,9 @@ export class ReportService implements IReportService {
         bySha.set(c.sha, { ...c, ref: key });
       }
     }
-    return [...bySha.values()].filter((c) => ReportService.authorMatches(c, login));
+    return [...bySha.values()].filter((c) =>
+      ReportService.authorMatches(c, login),
+    );
   }
 
   async collectDay(
@@ -337,6 +376,33 @@ export class ReportService implements IReportService {
     return out;
   }
 
+  async collectTicketChanges(
+    days: string[],
+    repos: TrackedRepo[],
+    opts: ReportOptions = {},
+  ): Promise<TicketDayChanges[]> {
+    const tz = process.env.REPORT_TZ ?? 'UTC';
+    const repoNames = repos.map((repo) => repo.fullName.trim().toLowerCase());
+    const includeUnassigned =
+      (opts.includeUnassignedTickets ?? true) && !opts.branch;
+    const out: TicketDayChanges[] = [];
+    for (const day of days) {
+      const win = ReportService.windowForDay(day, tz);
+      const changes = await this.history.listChanges({
+        from: win.from,
+        to: win.to,
+        repos: repoNames,
+        branch: opts.branch,
+        includeUnassigned,
+      });
+      if (changes.length > 0) out.push({ day, changes });
+    }
+    this.logger.debug(
+      `Collected ${out.reduce((sum, group) => sum + group.changes.length, 0)} ticket status change(s) across ${days.length} day(s)`,
+    );
+    return out;
+  }
+
   private async buildDailyMessages(day: string): Promise<ReportMessage[]> {
     const allUsers = await this.users.listAllUsers();
     this.logger.debug(
@@ -344,7 +410,9 @@ export class ReportService implements IReportService {
     );
     if (allUsers.length === 0) {
       return [
-        { content: `Daily ${ReportService.formatDay(day)}: no users registered.` },
+        {
+          content: `Daily ${ReportService.formatDay(day)}: no users registered.`,
+        },
       ];
     }
 
@@ -358,6 +426,15 @@ export class ReportService implements IReportService {
       );
       for (const a of activities) {
         const embed = ReportService.buildEmbed(a);
+        embed.setTitle(`${embed.data.title} (@${user.giteaLogin})`);
+        messages.push({ embeds: [embed] });
+      }
+      const ticketGroups = await this.collectTicketChanges([day], user.repos);
+      for (const group of ticketGroups) {
+        const embed = ReportService.buildTicketChangeEmbed(
+          group.day,
+          group.changes,
+        );
         embed.setTitle(`${embed.data.title} (@${user.giteaLogin})`);
         messages.push({ embeds: [embed] });
       }

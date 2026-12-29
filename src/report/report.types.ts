@@ -3,6 +3,7 @@ import type {
   GiteaIssue,
   GiteaPull,
 } from '../gitea/gitea.types.js';
+import type { NotionTicketStatusChangeRecord } from '../notion/notion.types.js';
 import type { TrackedRepo } from '../users/users.types.js';
 
 export type ActivityCommit = GiteaCommit & {
@@ -21,9 +22,16 @@ export type RepoDayActivity = {
   issues: GiteaIssue[];
 };
 
+export type TicketDayChanges = {
+  day: string;
+  changes: NotionTicketStatusChangeRecord[];
+};
+
 export interface ReportOptions {
   /** Explicit branch override applied to every repo in the report. */
   branch?: string;
+  /** Include repo-less Notion status changes (default true). */
+  includeUnassignedTickets?: boolean;
 }
 
 export interface IReportSettingsService {
@@ -49,5 +57,10 @@ export interface IReportService {
     login: string,
     opts?: ReportOptions,
   ): Promise<RepoDayActivity[]>;
+  collectTicketChanges(
+    days: string[],
+    repos: TrackedRepo[],
+    opts?: ReportOptions,
+  ): Promise<TicketDayChanges[]>;
   sendDaily(now?: Date): Promise<void>;
 }

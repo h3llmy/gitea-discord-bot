@@ -1,6 +1,7 @@
 import { Module } from '@nestjs/common';
 import { TypeOrmModule } from '@nestjs/typeorm';
 import { GiteaModule } from '../gitea/gitea.module.js';
+import { NotionModule } from '../notion/notion.module.js';
 import { UsersModule } from '../users/users.module.js';
 import { ReportChannelEntity } from './report-channel.entity.js';
 import { ReportConfigCommands } from './report-config.commands.js';
@@ -12,6 +13,7 @@ import { ReportSettingsService } from './report-settings.service.js';
 @Module({
   imports: [
     GiteaModule,
+    NotionModule,
     UsersModule,
     TypeOrmModule.forFeature([ReportChannelEntity]),
   ],

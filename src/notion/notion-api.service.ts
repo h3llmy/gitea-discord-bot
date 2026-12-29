@@ -8,7 +8,11 @@ import {
   firstString,
   propertyText,
 } from './notion.webhook.service.js';
-import type { INotionApiService, NotionPageCandidate } from './notion.types.js';
+import type {
+  INotionApiService,
+  NotionPageCandidate,
+  NotionStatusUpdateResult,
+} from './notion.types.js';
 
 const NOTION_API_BASE = 'https://api.notion.com/v1';
 const NOTION_API_VERSION = '2022-06-28';
@@ -35,6 +39,18 @@ export function candidateFromPage(
     .filter((value): value is string => Boolean(value))
     .join(' ');
   return { id, text };
+}
+
+export function pageTitle(
+  properties: Record<string, unknown>,
+): string | undefined {
+  for (const value of Object.values(properties)) {
+    const prop = asRecord(value);
+    if (prop?.['type'] !== 'title') continue;
+    const text = propertyText(value);
+    if (text) return text;
+  }
+  return undefined;
 }
 
 @Injectable()
@@ -115,13 +131,14 @@ export class NotionApiService implements INotionApiService {
     pageId: string,
     propertyName: string,
     value: string,
-  ): Promise<'updated' | 'unchanged'> {
+  ): Promise<NotionStatusUpdateResult> {
     const path = `/pages/${encodeURIComponent(pageId)}`;
     const page = await this.request<unknown>('get', path);
     const properties = asRecord(asRecord(page)?.['properties']);
     if (!properties) {
       throw new Error(`Notion page ${pageId} has no properties.`);
     }
+    const title = pageTitle(properties);
 
     const wanted = propertyName.trim().toLowerCase();
     const propertyKey = Object.keys(properties).find(
@@ -144,7 +161,7 @@ export class NotionApiService implements INotionApiService {
       this.logger.debug(
         `Notion page ${pageId} property "${propertyKey}" is already "${value}"`,
       );
-      return 'unchanged';
+      return { outcome: 'unchanged', previousStatus: currentText, title };
     }
 
     if (type !== 'status' && type !== 'select') {
@@ -158,7 +175,7 @@ export class NotionApiService implements INotionApiService {
         [propertyKey]: { [type]: { name: value } },
       },
     });
-    return 'updated';
+    return { outcome: 'updated', previousStatus: currentText, title };
   }
 
   async searchPages(query: string): Promise<NotionPageCandidate[]> {

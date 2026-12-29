@@ -11,8 +11,13 @@ import { NotionDigestService } from '../src/notion/notion.digest.service.js';
 import { NotionReceiverEntity } from '../src/notion/notion-receiver.entity.js';
 import { NotionSettingsService } from '../src/notion/notion-settings.service.js';
 import { NotionTicketEntity } from '../src/notion/notion-ticket.entity.js';
+import { NotionTicketStatusChangeEntity } from '../src/notion/notion-ticket-status-change.entity.js';
+import { NotionTicketStatusHistoryService } from '../src/notion/notion-ticket-status-history.service.js';
 import { NotionWebhookService } from '../src/notion/notion.webhook.service.js';
-import type { EmailMessage, IEmailService } from '../src/shared/services/email.service.js';
+import type {
+  EmailMessage,
+  IEmailService,
+} from '../src/shared/services/email.service.js';
 import type {
   INotionDigestService,
   NotionDigestRange,
@@ -47,18 +52,32 @@ describe('notion', () => {
   let ds: DataSource;
   let ticketRepo: Repository<NotionTicketEntity>;
   let settingRepo: Repository<NotionReceiverEntity>;
+  let historyRepo: Repository<NotionTicketStatusChangeEntity>;
 
   beforeEach(async () => {
     ds = new DataSource({
       type: 'better-sqlite3',
       database: ':memory:',
-      entities: [NotionTicketEntity, NotionReceiverEntity],
+      entities: [
+        NotionTicketEntity,
+        NotionReceiverEntity,
+        NotionTicketStatusChangeEntity,
+      ],
       synchronize: true,
     });
     await ds.initialize();
     ticketRepo = ds.getRepository(NotionTicketEntity);
     settingRepo = ds.getRepository(NotionReceiverEntity);
+    historyRepo = ds.getRepository(NotionTicketStatusChangeEntity);
   });
+
+  function makeWebhook(secret?: string): NotionWebhookService {
+    return new NotionWebhookService(
+      ticketRepo,
+      makeConfig(secret),
+      new NotionTicketStatusHistoryService(historyRepo),
+    );
+  }
 
   afterEach(async () => {
     if (ds.isInitialized) {
@@ -68,7 +87,7 @@ describe('notion', () => {
 
   describe('webhook', () => {
     it('upserts a ticket by page id', async () => {
-      const svc = new NotionWebhookService(ticketRepo, makeConfig());
+      const svc = makeWebhook();
       const first = { id: 't1', project: 'MLS', title: 'Fix', status: 'Open' };
       await svc.handle(first, Buffer.from(JSON.stringify(first)));
       const stored = (await ticketRepo.find())[0];
@@ -87,8 +106,41 @@ describe('notion', () => {
       expect(rows[0].firstReceivedAt).toBe(firstReceivedAt);
     });
 
+    it('records a status change only when the status actually changes', async () => {
+      const svc = makeWebhook();
+      const first = {
+        id: 't1',
+        project: 'MLS',
+        title: 'Fix login',
+        status: 'Open',
+        url: 'https://notion.so/t1',
+      };
+      await svc.handle(first, Buffer.from(JSON.stringify(first)));
+      expect(await historyRepo.count()).toBe(0);
+
+      const second = { id: 't1', status: 'Done' };
+      await svc.handle(second, Buffer.from(JSON.stringify(second)));
+      const rows = await historyRepo.find();
+      expect(rows).toHaveLength(1);
+      expect(rows[0]).toMatchObject({
+        ticketId: 't1',
+        project: 'MLS',
+        title: 'Fix login',
+        url: 'https://notion.so/t1',
+        fromStatus: 'Open',
+        toStatus: 'Done',
+        source: 'notion',
+        repo: null,
+        branch: null,
+      });
+
+      const third = { id: 't1', status: 'Done' };
+      await svc.handle(third, Buffer.from(JSON.stringify(third)));
+      expect(await historyRepo.count()).toBe(1);
+    });
+
     it('handles the verification handshake without storing', async () => {
-      const svc = new NotionWebhookService(ticketRepo, makeConfig());
+      const svc = makeWebhook();
       const payload = { verification_token: 'tok' };
       const body = Buffer.from(JSON.stringify(payload));
       await expect(svc.handle(payload, body)).resolves.toBe('verification');
@@ -97,7 +149,7 @@ describe('notion', () => {
 
     it('rejects an invalid signature when a secret is configured', async () => {
       const secret = 'shh';
-      const svc = new NotionWebhookService(ticketRepo, makeConfig(secret));
+      const svc = makeWebhook(secret);
       const payload = { id: 't2', title: 'X' };
       const body = Buffer.from(JSON.stringify(payload));
 
@@ -112,10 +164,107 @@ describe('notion', () => {
     });
 
     it('rejects a non-object payload', async () => {
-      const svc = new NotionWebhookService(ticketRepo, makeConfig());
-      await expect(
-        svc.handle([1, 2], Buffer.from('[1,2]')),
-      ).rejects.toThrow();
+      const svc = makeWebhook();
+      await expect(svc.handle([1, 2], Buffer.from('[1,2]'))).rejects.toThrow();
+    });
+  });
+
+  describe('status history', () => {
+    it('records changes and filters by window, repo, unassigned and branch', async () => {
+      const svc = new NotionTicketStatusHistoryService(historyRepo);
+      await svc.record({
+        ticketId: 'p1',
+        project: 'MLS',
+        title: 'T1',
+        fromStatus: 'Open',
+        toStatus: 'Develop',
+        source: 'gitea',
+        repo: 'Acme/Web',
+        branch: 'dev',
+        changedAt: '2026-12-10T01:00:00.000Z',
+      });
+      await svc.record({
+        ticketId: 'p2',
+        title: 'T2',
+        fromStatus: 'Open',
+        toStatus: 'Done',
+        source: 'notion',
+        changedAt: '2026-12-10T02:00:00.000Z',
+      });
+      await svc.record({
+        ticketId: 'p3',
+        title: 'T3',
+        fromStatus: 'Open',
+        toStatus: 'Staging',
+        source: 'gitea',
+        repo: 'other/repo',
+        branch: 'staging',
+        changedAt: '2026-12-10T03:00:00.000Z',
+      });
+      await svc.record({
+        ticketId: 'p4',
+        title: 'T4',
+        fromStatus: 'Open',
+        toStatus: 'Production',
+        source: 'gitea',
+        repo: 'acme/web',
+        branch: 'master',
+        changedAt: '2026-12-11T00:00:00.000Z',
+      });
+
+      const window = {
+        from: new Date('2026-12-10T00:00:00.000Z'),
+        to: new Date('2026-12-11T00:00:00.000Z'),
+      };
+
+      const all = await svc.listChanges({
+        ...window,
+        repos: ['acme/web'],
+        includeUnassigned: true,
+      });
+      expect(all.map((r) => r.ticketId)).toEqual(['p1', 'p2']);
+      expect(all[0]).toMatchObject({
+        project: 'MLS',
+        title: 'T1',
+        source: 'gitea',
+        repo: 'acme/web',
+        branch: 'dev',
+      });
+      expect(all[1]).toMatchObject({
+        project: null,
+        source: 'notion',
+        repo: null,
+        branch: null,
+      });
+
+      const onlyRepo = await svc.listChanges({
+        ...window,
+        repos: ['acme/web'],
+        includeUnassigned: false,
+      });
+      expect(onlyRepo.map((r) => r.ticketId)).toEqual(['p1']);
+
+      const branch = await svc.listChanges({
+        ...window,
+        repos: ['acme/web'],
+        branch: 'dev',
+        includeUnassigned: true,
+      });
+      expect(branch.map((r) => r.ticketId)).toEqual(['p1']);
+
+      const unassignedOnly = await svc.listChanges({
+        ...window,
+        repos: [],
+        includeUnassigned: true,
+      });
+      expect(unassignedOnly.map((r) => r.ticketId)).toEqual(['p2']);
+
+      const empty = await svc.listChanges({
+        ...window,
+        repos: [],
+        includeUnassigned: false,
+      });
+      expect(empty).toEqual([]);
     });
   });
 

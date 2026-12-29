@@ -66,12 +66,62 @@ export type GiteaSyncSummary = {
   reason?: string;
 };
 
+export type NotionStatusUpdateResult = {
+  outcome: 'updated' | 'unchanged';
+  previousStatus: string;
+  title?: string;
+};
+
+export type TicketStatusChangeSource = 'gitea' | 'notion';
+
+export type NotionTicketStatusChangeRecord = {
+  id: number;
+  ticketId: string;
+  project: string | null;
+  title: string;
+  url: string | null;
+  fromStatus: string;
+  toStatus: string;
+  source: TicketStatusChangeSource;
+  repo: string | null;
+  branch: string | null;
+  changedAt: string;
+};
+
+export type NewTicketStatusChange = {
+  ticketId: string;
+  project?: string | null;
+  title: string;
+  url?: string | null;
+  fromStatus: string;
+  toStatus: string;
+  source: TicketStatusChangeSource;
+  repo?: string | null;
+  branch?: string | null;
+  changedAt?: string;
+};
+
+export type TicketStatusChangeQuery = {
+  from: Date;
+  to: Date;
+  repos?: string[];
+  branch?: string;
+  includeUnassigned?: boolean;
+};
+
+export interface INotionTicketStatusHistoryService {
+  record(change: NewTicketStatusChange): Promise<void>;
+  listChanges(
+    query: TicketStatusChangeQuery,
+  ): Promise<NotionTicketStatusChangeRecord[]>;
+}
+
 export interface INotionApiService {
   updateStatus(
     pageId: string,
     propertyName: string,
     value: string,
-  ): Promise<'updated' | 'unchanged'>;
+  ): Promise<NotionStatusUpdateResult>;
   searchPages(query: string): Promise<NotionPageCandidate[]>;
   queryDatabase(databaseId: string): Promise<NotionPageCandidate[]>;
 }

@@ -98,7 +98,8 @@ List your tracked repos, with the pinned branch when set.
 
 ### `/report [date] [from] [to] [repo] [branch]`
 
-Report activity: commits, PRs (opened/merged/closed), issues (opened/closed).
+Report activity: commits, PRs (opened/merged/closed), issues (opened/closed), plus a
+non-technical `Ticket status changes` embed per day.
 
 - `date` — one day, format `DD-MM-YYYY`. Omit for today.
 - `from` + `to` — day range, same format. `to` defaults to today.
@@ -123,6 +124,13 @@ Commits are listed with sha, subject and author. Commits are dated by committer 
 branch merged later still shows up on the day it was committed. When no branch is pinned, the
 commits of open pull request branches are included too and tagged with their branch.
 
+Ticket status changes are shown in plain language as
+`Ticket status changes — DD-MM-YYYY`, one line per transition, for example
+`- Fix login: Open → Develop (acme/web, dev)` for changes caused by a Gitea push/merge or
+`- Fix login: In progress → Done (Notion)` for manual Notion changes. By default the report
+includes changes for your tracked repositories plus repo-less Notion changes; an explicit
+`repo:` or `branch:` filter narrows the list to that repository/branch.
+
 ### `/report-config channel-set <channel>`
 
 Set the text channel that receives the scheduled daily report (requires Manage Server).
@@ -139,7 +147,9 @@ Remove the daily report channel for this server (requires Manage Server).
 ## Daily report
 
 Cron job runs `sendDaily()` per `REPORT_CRON` in `REPORT_TZ`, reports yesterday, and fan-outs
-over all registered users. Reports are posted to every channel configured with
+over all registered users. Each user gets their Gitea activity embeds plus a
+`Ticket status changes` embed for their tracked repositories and repo-less Notion changes
+when changes exist. Reports are posted to every channel configured with
 `/report-config channel-set`. Without a configured channel the run is skipped with an error
 in the logs.
 
@@ -235,8 +245,8 @@ linked Notion tickets.
 
 Branch mapping:
 
-- Default mapping: `dev` → `Develop`, `staging` → `Staging`, `master` → `Production`,
-  `main` → `Production`.
+- Default mapping: `dev` / `develop` → `Develop`, `staging` → `Staging`,
+  `master` / `main` → `Production`.
 - A repository can override individual branches with `/notion git-map-set`. A custom mapping
   for `(repo, branch)` wins over the default; unmapped branches fall back to the defaults.
   Other repositories are unaffected.
@@ -254,7 +264,10 @@ The Notion integration behind `NOTION_TOKEN` must have access to the ticket page
 property (`NOTION_STATUS_PROPERTY`, default `Status`) must be a Notion `status` or `select`
 property and contain options named `Develop`, `Staging`, and `Production` (or whatever custom
 values you map with `/notion git-map-set`). A successful update also updates the matching row in
-the local `notion_tickets` table used by the weekly digest.
+the local `notion_tickets` table used by the weekly digest and appends a row to
+`notion_ticket_status_changes` (`source = gitea`, with repo and branch). Status changes received
+from Notion webhooks are stored too (`source = notion`). Both feed the `Ticket status changes`
+section of `/report` and the daily report.
 
 Example: a push to `dev` with commit message `feat: MLS-123 fix login` sets the status of the
 Notion page titled `MLS-123 Fix login` to `Develop`. A merge of a PR titled

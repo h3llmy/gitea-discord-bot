@@ -2,7 +2,11 @@ import { Inject, Injectable, Logger, UseInterceptors } from '@nestjs/common';
 import { Context, Options, SlashCommand } from 'necord';
 import type { SlashCommandContext } from 'necord';
 import { ReportService } from './report.service.js';
-import type { IReportService, RepoDayActivity } from './report.types.js';
+import type {
+  IReportService,
+  RepoDayActivity,
+  TicketDayChanges,
+} from './report.types.js';
 import { UsersService } from '../users/users.service.js';
 import type { IUsersService } from '../users/users.types.js';
 import { ReportDto } from './dto/report.dto.js';
@@ -75,6 +79,7 @@ export class ReportCommands {
       return;
     }
     let out: RepoDayActivity[];
+    let ticketGroups: TicketDayChanges[];
     try {
       out = await this.report.collectRange(
         days,
@@ -83,6 +88,10 @@ export class ReportCommands {
         user.giteaLogin,
         { branch: branchName },
       );
+      ticketGroups = await this.report.collectTicketChanges(days, repos, {
+        branch: branchName,
+        includeUnassignedTickets: !repo && !branchName,
+      });
     } catch (e) {
       this.logger.error(
         `/report by ${interaction.user.id} failed: ${(e as Error).message}`,
@@ -90,7 +99,13 @@ export class ReportCommands {
       await interaction.editReply((e as Error).message);
       return;
     }
-    if (out.length === 0) {
+    const embeds = [
+      ...out.map((a) => ReportService.buildEmbed(a)),
+      ...ticketGroups.map((group) =>
+        ReportService.buildTicketChangeEmbed(group.day, group.changes),
+      ),
+    ];
+    if (embeds.length === 0) {
       this.logger.debug(
         `/report by ${interaction.user.id}: no activity in ${days.join(', ')}`,
       );
@@ -104,9 +119,8 @@ export class ReportCommands {
       return;
     }
     this.logger.log(
-      `/report by ${interaction.user.id}: ${out.length} embed(s) across ${days.length} day(s), ${repos.length} repo(s)`,
+      `/report by ${interaction.user.id}: ${out.length} activity embed(s), ${ticketGroups.length} ticket status embed(s) across ${days.length} day(s), ${repos.length} repo(s)`,
     );
-    const embeds = out.map((a) => ReportService.buildEmbed(a));
     await interaction.editReply({ embeds: embeds.slice(0, 10) });
     for (let i = 10; i < embeds.length; i += 10) {
       await interaction.followUp({

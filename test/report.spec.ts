@@ -9,8 +9,37 @@ import type {
   IGiteaService,
   RepoWindow,
 } from '../src/gitea/gitea.types.js';
+import type {
+  INotionTicketStatusHistoryService,
+  NotionTicketStatusChangeRecord,
+  TicketStatusChangeQuery,
+} from '../src/notion/notion.types.js';
 
 process.env.REPORT_TZ = 'UTC';
+
+const emptyHistory: INotionTicketStatusHistoryService = {
+  record: async () => undefined,
+  listChanges: async () => [],
+};
+
+function makeChange(
+  overrides: Partial<NotionTicketStatusChangeRecord> = {},
+): NotionTicketStatusChangeRecord {
+  return {
+    id: 1,
+    ticketId: 'page-1',
+    project: 'MLS',
+    title: 'Fix login',
+    url: null,
+    fromStatus: 'Open',
+    toStatus: 'Develop',
+    source: 'gitea',
+    repo: 'acme/web',
+    branch: 'dev',
+    changedAt: '2026-10-11T01:00:00.000Z',
+    ...overrides,
+  };
+}
 
 describe('dayKey', () => {
   it('extracts calendar day in tz', () => {
@@ -130,64 +159,138 @@ describe('resolveRange', () => {
   const now = new Date('2026-10-15T02:00:00Z');
 
   it('falls back to single day when no from/to', () => {
-    expect(ReportService.resolveRange(undefined, undefined, undefined, now, 'UTC'))
-      .toEqual(['2026-10-15']);
-    expect(ReportService.resolveRange('07-10-2026', undefined, undefined, now, 'UTC'))
-      .toEqual(['2026-10-07']);
+    expect(
+      ReportService.resolveRange(undefined, undefined, undefined, now, 'UTC'),
+    ).toEqual(['2026-10-15']);
+    expect(
+      ReportService.resolveRange(
+        '07-10-2026',
+        undefined,
+        undefined,
+        now,
+        'UTC',
+      ),
+    ).toEqual(['2026-10-07']);
   });
 
   it('to-only is a single day', () => {
-    expect(ReportService.resolveRange(undefined, undefined, '07-10-2026', now, 'UTC'))
-      .toEqual(['2026-10-07']);
+    expect(
+      ReportService.resolveRange(
+        undefined,
+        undefined,
+        '07-10-2026',
+        now,
+        'UTC',
+      ),
+    ).toEqual(['2026-10-07']);
   });
 
   it('from-only fills through today', () => {
-    expect(ReportService.resolveRange(undefined, '01-10-2026', undefined, now, 'UTC'))
-      .toEqual([
-        '2026-10-01',
-        '2026-10-02',
-        '2026-10-03',
-        '2026-10-04',
-        '2026-10-05',
-        '2026-10-06',
-        '2026-10-07',
-        '2026-10-08',
-        '2026-10-09',
-        '2026-10-10',
-        '2026-10-11',
-        '2026-10-12',
-        '2026-10-13',
-        '2026-10-14',
-        '2026-10-15',
-      ]);
+    expect(
+      ReportService.resolveRange(
+        undefined,
+        '01-10-2026',
+        undefined,
+        now,
+        'UTC',
+      ),
+    ).toEqual([
+      '2026-10-01',
+      '2026-10-02',
+      '2026-10-03',
+      '2026-10-04',
+      '2026-10-05',
+      '2026-10-06',
+      '2026-10-07',
+      '2026-10-08',
+      '2026-10-09',
+      '2026-10-10',
+      '2026-10-11',
+      '2026-10-12',
+      '2026-10-13',
+      '2026-10-14',
+      '2026-10-15',
+    ]);
   });
 
   it('from and to enumerate inclusive range', () => {
-    expect(ReportService.resolveRange(undefined, '01-10-2026', '03-10-2026', now, 'UTC'))
-      .toEqual(['2026-10-01', '2026-10-02', '2026-10-03']);
+    expect(
+      ReportService.resolveRange(
+        undefined,
+        '01-10-2026',
+        '03-10-2026',
+        now,
+        'UTC',
+      ),
+    ).toEqual(['2026-10-01', '2026-10-02', '2026-10-03']);
   });
 
   it('from wins over conflicting date', () => {
-    expect(ReportService.resolveRange('07-10-2026', '01-10-2026', '02-10-2026', now, 'UTC'))
-      .toEqual(['2026-10-01', '2026-10-02']);
+    expect(
+      ReportService.resolveRange(
+        '07-10-2026',
+        '01-10-2026',
+        '02-10-2026',
+        now,
+        'UTC',
+      ),
+    ).toEqual(['2026-10-01', '2026-10-02']);
   });
 
   it('rejects from after to', () => {
-    expect(() => ReportService.resolveRange(undefined, '05-10-2026', '01-10-2026', now, 'UTC')).toThrow();
+    expect(() =>
+      ReportService.resolveRange(
+        undefined,
+        '05-10-2026',
+        '01-10-2026',
+        now,
+        'UTC',
+      ),
+    ).toThrow();
   });
 
   it('rejects range longer than 31 days', () => {
-    expect(() => ReportService.resolveRange(undefined, '01-09-2026', '02-10-2026', now, 'UTC')).toThrow(/max 31|Invalid range/i);
+    expect(() =>
+      ReportService.resolveRange(
+        undefined,
+        '01-09-2026',
+        '02-10-2026',
+        now,
+        'UTC',
+      ),
+    ).toThrow(/max 31|Invalid range/i);
   });
 
   it('allows exactly 31 days', () => {
-    const days = ReportService.resolveRange(undefined, '01-10-2026', '31-10-2026', now, 'UTC');
+    const days = ReportService.resolveRange(
+      undefined,
+      '01-10-2026',
+      '31-10-2026',
+      now,
+      'UTC',
+    );
     expect(days).toHaveLength(31);
   });
 
   it('rejects malformed dates in range bounds', () => {
-    expect(() => ReportService.resolveRange(undefined, 'garbage', '05-10-2026', now, 'UTC')).toThrow();
-    expect(() => ReportService.resolveRange(undefined, '01-10-2026', '30-02-2026', now, 'UTC')).toThrow();
+    expect(() =>
+      ReportService.resolveRange(
+        undefined,
+        'garbage',
+        '05-10-2026',
+        now,
+        'UTC',
+      ),
+    ).toThrow();
+    expect(() =>
+      ReportService.resolveRange(
+        undefined,
+        '01-10-2026',
+        '30-02-2026',
+        now,
+        'UTC',
+      ),
+    ).toThrow();
   });
 });
 
@@ -392,6 +495,155 @@ describe('buildEmbed', () => {
   });
 });
 
+describe('ticket status changes', () => {
+  it('formats plain-language ticket change lines', () => {
+    expect(ReportService.ticketChangeLine(makeChange())).toBe(
+      'Fix login: Open → Develop (acme/web, dev)',
+    );
+    expect(ReportService.ticketChangeLine(makeChange({ branch: null }))).toBe(
+      'Fix login: Open → Develop (acme/web)',
+    );
+    expect(
+      ReportService.ticketChangeLine(
+        makeChange({
+          repo: null,
+          branch: null,
+          source: 'notion',
+          title: 'Fix export',
+          fromStatus: 'In progress',
+          toStatus: 'Done',
+        }),
+      ),
+    ).toBe('Fix export: In progress → Done (Notion)');
+    expect(
+      ReportService.ticketChangeLine(
+        makeChange({ title: '   ', repo: null, branch: null }),
+      ),
+    ).toBe('page-1: Open → Develop (Notion)');
+  });
+
+  it('builds a ticket change embed and splits long lists', () => {
+    const json = ReportService.buildTicketChangeEmbed('2026-10-11', [
+      makeChange(),
+      makeChange({
+        id: 2,
+        repo: null,
+        branch: null,
+        source: 'notion',
+        title: 'Fix export',
+        fromStatus: 'In progress',
+        toStatus: 'Done',
+      }),
+    ]).toJSON();
+    expect(json.title).toBe('Ticket status changes — 11-10-2026');
+    expect(json.fields).toEqual([
+      {
+        name: 'Tickets (2)',
+        value:
+          '- Fix login: Open → Develop (acme/web, dev)\n- Fix export: In progress → Done (Notion)',
+      },
+    ]);
+
+    const many = Array.from({ length: 30 }, (_, i) =>
+      makeChange({
+        id: i + 1,
+        title: `very long ticket title number ${i + 1} with details`,
+      }),
+    );
+    const big = ReportService.buildTicketChangeEmbed(
+      '2026-10-11',
+      many,
+    ).toJSON();
+    const fields = (big.fields ?? []).filter((f) =>
+      f.name.startsWith('Tickets'),
+    );
+    expect(fields.length).toBeGreaterThan(1);
+    expect(fields[0].name).toMatch(/Tickets \(1-\d+\)/);
+    for (const field of fields) {
+      expect(field.value.length).toBeLessThanOrEqual(1024);
+    }
+    const all = fields.map((field) => field.value).join('\n');
+    expect(all).toContain(
+      '- very long ticket title number 1 with details: Open → Develop (acme/web, dev)',
+    );
+    expect(all).toContain(
+      '- very long ticket title number 30 with details: Open → Develop (acme/web, dev)',
+    );
+  });
+
+  describe('collectTicketChanges', () => {
+    function makeReport(
+      listChanges: (
+        query: TicketStatusChangeQuery,
+      ) => Promise<NotionTicketStatusChangeRecord[]>,
+    ): { svc: ReportService; calls: TicketStatusChangeQuery[] } {
+      const calls: TicketStatusChangeQuery[] = [];
+      const history: INotionTicketStatusHistoryService = {
+        record: async () => undefined,
+        listChanges: vi.fn(async (query: TicketStatusChangeQuery) => {
+          calls.push(query);
+          return listChanges(query);
+        }),
+      };
+      const gitea: IGiteaService = {
+        listCommits: async () => [],
+        listOpenPulls: async () => [],
+        listPulls: async () => [],
+        listIssuesOnly: async () => [],
+      };
+      const svc = new ReportService(
+        null as unknown as Client,
+        gitea,
+        null as never,
+        { listChannels: async () => [] } as never,
+        history,
+      );
+      return { svc, calls };
+    }
+
+    it('collects one group per day with the REPORT_TZ window and tracked repos', async () => {
+      const { svc, calls } = makeReport(async (query) =>
+        query.from.toISOString() === '2026-10-11T00:00:00.000Z'
+          ? [makeChange()]
+          : [],
+      );
+      const groups = await svc.collectTicketChanges(
+        ['2026-10-11', '2026-10-12'],
+        [{ fullName: 'Acme/Web' }],
+      );
+      expect(calls).toHaveLength(2);
+      expect(calls[0].from.toISOString()).toBe('2026-10-11T00:00:00.000Z');
+      expect(calls[0].to.toISOString()).toBe('2026-10-12T00:00:00.000Z');
+      expect(calls[0].repos).toEqual(['acme/web']);
+      expect(calls[0].includeUnassigned).toBe(true);
+      expect(calls[1].from.toISOString()).toBe('2026-10-12T00:00:00.000Z');
+      expect(groups).toHaveLength(1);
+      expect(groups[0].day).toBe('2026-10-11');
+      expect(groups[0].changes.map((c) => c.ticketId)).toEqual(['page-1']);
+    });
+
+    it('disables repo-less changes when branch or repo filtering applies', async () => {
+      const { svc, calls } = makeReport(async () => []);
+      await svc.collectTicketChanges(
+        ['2026-10-11'],
+        [{ fullName: 'acme/web' }],
+        { branch: 'dev', includeUnassignedTickets: true },
+      );
+      expect(calls[0]).toMatchObject({
+        branch: 'dev',
+        includeUnassigned: false,
+      });
+
+      await svc.collectTicketChanges(
+        ['2026-10-11'],
+        [{ fullName: 'acme/web' }],
+        { includeUnassignedTickets: false },
+      );
+      expect(calls[1].includeUnassigned).toBe(false);
+    });
+  });
+});
+
 describe('commitLine', () => {
   it('shows sha, subject and author', () => {
     expect(
@@ -451,13 +703,21 @@ describe('authorMatches', () => {
   it('matches the gitea-resolved login over the git name', () => {
     expect(
       ReportService.authorMatches(
-        { ...base, commit: { author: { name: 'wahyu.pratama' } }, author: { login: 'alice' } },
+        {
+          ...base,
+          commit: { author: { name: 'wahyu.pratama' } },
+          author: { login: 'alice' },
+        },
         'Alice',
       ),
     ).toBe(true);
     expect(
       ReportService.authorMatches(
-        { ...base, commit: { author: { name: 'alice' } }, author: { login: 'bob' } },
+        {
+          ...base,
+          commit: { author: { name: 'alice' } },
+          author: { login: 'bob' },
+        },
         'alice',
       ),
     ).toBe(false);
@@ -472,7 +732,10 @@ describe('authorMatches', () => {
     ).toBe(true);
     expect(
       ReportService.authorMatches(
-        { ...base, commit: { author: { name: 'other', email: 'alice@corp.dev' } } },
+        {
+          ...base,
+          commit: { author: { name: 'other', email: 'alice@corp.dev' } },
+        },
         'alice',
       ),
     ).toBe(true);
@@ -527,12 +790,18 @@ describe('collectDay', () => {
       listPulls,
       listIssuesOnly,
     };
-    return new ReportService(null as unknown as Client, gitea, null as never, {
-      setChannel: async () => undefined,
-      getChannel: async () => undefined,
-      clearChannel: async () => false,
-      listChannels: async () => [],
-    });
+    return new ReportService(
+      null as unknown as Client,
+      gitea,
+      null as never,
+      {
+        setChannel: async () => undefined,
+        getChannel: async () => undefined,
+        clearChannel: async () => false,
+        listChannels: async () => [],
+      },
+      emptyHistory,
+    );
   }
 
   it('adds open pull request branches and deduplicates by sha', async () => {
@@ -674,7 +943,10 @@ describe('collectDay', () => {
       title: 'bob pr',
       user: { login: 'bob' },
     };
-    const svc = makeService(async () => [others], async () => [bobPr]);
+    const svc = makeService(
+      async () => [others],
+      async () => [bobPr],
+    );
     const out = await svc.collectDay(
       '2026-10-11',
       [{ fullName: 'owner/repo' }],
@@ -700,6 +972,7 @@ describe('sendDaily', () => {
       gitea,
       users as never,
       { listChannels: async () => [] } as never,
+      emptyHistory,
     );
     await expect(svc.sendDaily(new Date())).rejects.toThrow(/report-config/);
   });
@@ -717,13 +990,92 @@ describe('sendDaily', () => {
         }),
       },
     } as unknown as Client;
-    const svc = new ReportService(client, gitea, users as never, {
-      listChannels: async () => ['100', '200'],
-    } as never);
+    const svc = new ReportService(
+      client,
+      gitea,
+      users as never,
+      {
+        listChannels: async () => ['100', '200'],
+      } as never,
+      emptyHistory,
+    );
     await svc.sendDaily(new Date('2026-10-12T08:00:00Z'));
     expect(sent.get('100')).toEqual([
       { content: 'Daily 11-10-2026: no users registered.' },
     ]);
     expect(sent.get('200')).toHaveLength(1);
+  });
+
+  it('posts a ticket status changes embed with the daily report', async () => {
+    const sent: unknown[] = [];
+    const client = {
+      channels: {
+        fetch: async (id: string) => ({
+          id,
+          type: ChannelType.GuildText,
+          send: async (message: unknown) => {
+            sent.push(message);
+          },
+        }),
+      },
+    } as unknown as Client;
+    const reportUsers = {
+      listAllUsers: async () => [
+        {
+          discordId: 'd1',
+          giteaLogin: 'alice',
+          giteaToken: 'tok',
+          repos: [{ fullName: 'acme/web' }],
+        },
+      ],
+    };
+    const giteaWithCommit: IGiteaService = {
+      listCommits: async () => [
+        {
+          sha: 'abcdef1',
+          created: '2026-10-11T01:00:00Z',
+          commit: { message: 'fix login', author: { name: 'alice' } },
+        },
+      ],
+      listOpenPulls: async () => [],
+      listPulls: async () => [],
+      listIssuesOnly: async () => [],
+    };
+    const history: INotionTicketStatusHistoryService = {
+      record: async () => undefined,
+      listChanges: async () => [makeChange({ repo: 'acme/web' })],
+    };
+    const svc = new ReportService(
+      client,
+      giteaWithCommit,
+      reportUsers as never,
+      { listChannels: async () => ['100'] } as never,
+      history,
+    );
+
+    await svc.sendDaily(new Date('2026-10-12T08:00:00Z'));
+
+    expect(sent).toHaveLength(2);
+    const first = sent[0] as {
+      embeds: Array<{ data: { title?: string } }>;
+    };
+    expect(first.embeds[0].data.title).toBe(
+      'Daily 11-10-2026 — acme/web (@alice)',
+    );
+    const second = sent[1] as {
+      embeds: Array<{
+        data: {
+          title?: string;
+          fields?: Array<{ name: string; value: string }>;
+        };
+      }>;
+    };
+    expect(second.embeds[0].data.title).toBe(
+      'Ticket status changes — 11-10-2026 (@alice)',
+    );
+    expect(second.embeds[0].data.fields?.[0]).toEqual({
+      name: 'Tickets (1)',
+      value: '- Fix login: Open → Develop (acme/web, dev)',
+    });
   });
 });

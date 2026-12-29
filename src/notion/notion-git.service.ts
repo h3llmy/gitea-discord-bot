@@ -16,12 +16,14 @@ import {
   statusForBranch,
 } from './notion-git.constants.js';
 import { NotionTicketEntity } from './notion-ticket.entity.js';
+import { NotionTicketStatusHistoryService } from './notion-ticket-status-history.service.js';
 import { asRecord, firstString } from './notion.webhook.service.js';
 import type {
   GiteaSyncSummary,
   INotionApiService,
   INotionGitMapService,
   INotionGitService,
+  INotionTicketStatusHistoryService,
   NotionPageCandidate,
 } from './notion.types.js';
 
@@ -181,6 +183,8 @@ export class NotionGitService implements INotionGitService {
     private readonly api: INotionApiService,
     @Inject(NotionGitMapService)
     private readonly maps: INotionGitMapService,
+    @Inject(NotionTicketStatusHistoryService)
+    private readonly history: INotionTicketStatusHistoryService,
     private readonly config: ConfigService,
   ) {}
 
@@ -316,16 +320,45 @@ export class NotionGitService implements INotionGitService {
 
     for (const pageId of pageIds) {
       try {
-        const outcome = await this.api.updateStatus(
+        const result = await this.api.updateStatus(
           pageId,
           property,
           targetStatus,
         );
+        const outcome = result.outcome;
         if (outcome === 'updated') updated.push(pageId);
         else unchanged.push(pageId);
         this.logger.log(
           `Notion page ${pageId} status ${outcome === 'updated' ? 'updated to' : 'already'} ${targetStatus} (${event.repo ?? 'unknown repo'}/${event.branch})`,
         );
+        if (outcome === 'updated') {
+          let local: NotionTicketEntity | null = null;
+          try {
+            local = await this.findLocalTicket(pageId);
+          } catch (err) {
+            this.logger.warn(
+              `Could not load local ticket mirror for ${pageId}: ${(err as Error).message}`,
+            );
+          }
+          try {
+            await this.history.record({
+              ticketId: pageId,
+              project: local?.project ?? null,
+              title: result.title ?? local?.title ?? pageId,
+              url: local?.url ?? null,
+              fromStatus: result.previousStatus || local?.status || 'Unknown',
+              toStatus: targetStatus,
+              source: 'gitea',
+              repo: event.repo ?? null,
+              branch: event.branch,
+              changedAt: new Date().toISOString(),
+            });
+          } catch (err) {
+            this.logger.error(
+              `Failed to record status change for ${pageId}: ${(err as Error).message}`,
+            );
+          }
+        }
         try {
           await this.updateLocalTicketStatus(pageId, targetStatus);
         } catch (err) {
@@ -352,6 +385,20 @@ export class NotionGitService implements INotionGitService {
       unresolvedKeys,
       failed,
     };
+  }
+
+  private async findLocalTicket(
+    pageId: string,
+  ): Promise<NotionTicketEntity | null> {
+    const normalized = normalizeNotionPageId(pageId);
+    const stripped = normalized.replace(/-/g, '');
+    return await this.tickets
+      .createQueryBuilder('ticket')
+      .where(
+        "LOWER(ticket.id) = :normalized OR LOWER(REPLACE(ticket.id, '-', '')) = :stripped",
+        { normalized, stripped },
+      )
+      .getOne();
   }
 
   private async findLocalTicketIds(key: string): Promise<string[]> {

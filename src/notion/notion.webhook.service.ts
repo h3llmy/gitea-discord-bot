@@ -1,5 +1,6 @@
 import {
   BadRequestException,
+  Inject,
   Injectable,
   Logger,
   UnauthorizedException,
@@ -9,7 +10,9 @@ import { InjectRepository } from '@nestjs/typeorm';
 import { createHash, createHmac, timingSafeEqual } from 'node:crypto';
 import { Repository } from 'typeorm';
 import { NotionTicketEntity } from './notion-ticket.entity.js';
+import { NotionTicketStatusHistoryService } from './notion-ticket-status-history.service.js';
 import type {
+  INotionTicketStatusHistoryService,
   INotionWebhookService,
   ParsedNotionTicket,
   WebhookResult,
@@ -148,7 +151,9 @@ export function parseNotionTicket(
   const assignee = firstString(
     record['assignee'],
     record['owner'],
-    propertyText(findProperty(properties, ['assignee', 'owner', 'responsible'])),
+    propertyText(
+      findProperty(properties, ['assignee', 'owner', 'responsible']),
+    ),
   );
 
   const url = firstString(
@@ -177,6 +182,8 @@ export class NotionWebhookService implements INotionWebhookService {
     @InjectRepository(NotionTicketEntity)
     private readonly tickets: Repository<NotionTicketEntity>,
     private readonly config: ConfigService,
+    @Inject(NotionTicketStatusHistoryService)
+    private readonly history: INotionTicketStatusHistoryService,
   ) {}
 
   async handle(
@@ -212,10 +219,11 @@ export class NotionWebhookService implements INotionWebhookService {
       this.logger.warn('Notion webhook rejected: missing signature header');
       throw new UnauthorizedException('Missing X-Notion-Signature header');
     }
-    const provided = signature.replace(/^sha256=/i, '').trim().toLowerCase();
-    const expected = createHmac('sha256', secret)
-      .update(rawBody)
-      .digest('hex');
+    const provided = signature
+      .replace(/^sha256=/i, '')
+      .trim()
+      .toLowerCase();
+    const expected = createHmac('sha256', secret).update(rawBody).digest('hex');
     const a = Buffer.from(provided, 'utf8');
     const b = Buffer.from(expected, 'utf8');
     if (a.length !== b.length || !timingSafeEqual(a, b)) {
@@ -247,17 +255,42 @@ export class NotionWebhookService implements INotionWebhookService {
       this.logger.log(`Stored new Notion ticket ${parsed.id}`);
       return;
     }
+    const nextProject = parsed.project ?? existing.project;
+    const nextTitle = parsed.title ?? existing.title;
+    const nextStatus = parsed.status ?? existing.status;
+    const nextUrl = parsed.url ?? existing.url;
     await this.tickets.save({
       ...existing,
-      project: parsed.project ?? existing.project,
-      title: parsed.title ?? existing.title,
-      status: parsed.status ?? existing.status,
+      project: nextProject,
+      title: nextTitle,
+      status: nextStatus,
       assignee: parsed.assignee ?? existing.assignee,
-      url: parsed.url ?? existing.url,
+      url: nextUrl,
       notionUpdatedAt: parsed.notionUpdatedAt ?? existing.notionUpdatedAt,
       lastReceivedAt: now,
       raw,
     });
+    if (nextStatus !== existing.status) {
+      try {
+        await this.history.record({
+          ticketId: existing.id,
+          project: nextProject,
+          title: nextTitle,
+          url: nextUrl,
+          fromStatus: existing.status,
+          toStatus: nextStatus,
+          source: 'notion',
+          changedAt: now,
+        });
+        this.logger.log(
+          `Notion ticket ${existing.id} status changed: ${existing.status} -> ${nextStatus}`,
+        );
+      } catch (err) {
+        this.logger.error(
+          `Failed to record status change for Notion ticket ${existing.id}: ${(err as Error).message}`,
+        );
+      }
+    }
     this.logger.log(`Updated Notion ticket ${parsed.id}`);
   }
 }

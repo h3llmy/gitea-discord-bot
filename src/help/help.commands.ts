@@ -28,7 +28,7 @@ export class HelpCommands {
       {
         name: 'Reports',
         value: [
-          '- /report `[date]` `[from]` `[to]` `[repo]` `[branch]` — daily or range activity (DD-MM-YYYY, max 31 days)',
+          '- /report `[date]` `[from]` `[to]` `[repo]` `[branch]` — daily or range activity and ticket status changes (DD-MM-YYYY, max 31 days)',
           '- /report-config channel-set `channel` — set the channel for the scheduled daily report',
           '- /report-config channel-show — show the daily report channel',
           '- /report-config channel-clear — remove the daily report channel',

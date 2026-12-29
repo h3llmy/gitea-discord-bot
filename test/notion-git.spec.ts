@@ -9,6 +9,8 @@ import { NotionApiService } from '../src/notion/notion-api.service.js';
 import { NotionGitMapService } from '../src/notion/notion-git-map.service.js';
 import { NotionGitMappingEntity } from '../src/notion/notion-git-mapping.entity.js';
 import { NotionTicketEntity } from '../src/notion/notion-ticket.entity.js';
+import { NotionTicketStatusChangeEntity } from '../src/notion/notion-ticket-status-change.entity.js';
+import { NotionTicketStatusHistoryService } from '../src/notion/notion-ticket-status-history.service.js';
 import {
   DEFAULT_BRANCH_STATUS_MAP,
   extractTicketRefs,
@@ -19,7 +21,9 @@ import {
 } from '../src/notion/notion-git.service.js';
 import type {
   INotionApiService,
+  INotionTicketStatusHistoryService,
   NotionPageCandidate,
+  NotionStatusUpdateResult,
 } from '../src/notion/notion.types.js';
 
 function makeConfig(
@@ -107,7 +111,10 @@ function makeApi(): {
       _pageId: string,
       _propertyName: string,
       _value: string,
-    ): Promise<'updated' | 'unchanged'> => 'updated',
+    ): Promise<NotionStatusUpdateResult> => ({
+      outcome: 'updated',
+      previousStatus: 'Open',
+    }),
   );
   const searchPages = vi.fn(
     async (_query: string): Promise<NotionPageCandidate[]> => [],
@@ -219,6 +226,7 @@ describe('parseGiteaEvent', () => {
 describe('statusForBranch', () => {
   it('maps default branches', () => {
     expect(statusForBranch('dev')).toBe('Develop');
+    expect(statusForBranch('develop')).toBe('Develop');
     expect(statusForBranch('staging')).toBe('Staging');
     expect(statusForBranch('master')).toBe('Production');
     expect(statusForBranch('main')).toBe('Production');
@@ -273,18 +281,24 @@ describe('notion git sync', () => {
   let ds: DataSource;
   let ticketRepo: Repository<NotionTicketEntity>;
   let mapRepo: Repository<NotionGitMappingEntity>;
+  let historyRepo: Repository<NotionTicketStatusChangeEntity>;
   let maps: NotionGitMapService;
 
   beforeEach(async () => {
     ds = new DataSource({
       type: 'better-sqlite3',
       database: ':memory:',
-      entities: [NotionTicketEntity, NotionGitMappingEntity],
+      entities: [
+        NotionTicketEntity,
+        NotionGitMappingEntity,
+        NotionTicketStatusChangeEntity,
+      ],
       synchronize: true,
     });
     await ds.initialize();
     ticketRepo = ds.getRepository(NotionTicketEntity);
     mapRepo = ds.getRepository(NotionGitMappingEntity);
+    historyRepo = ds.getRepository(NotionTicketStatusChangeEntity);
     maps = new NotionGitMapService(mapRepo);
   });
 
@@ -336,8 +350,17 @@ describe('notion git sync', () => {
     function makeService(
       api: INotionApiService,
       config: Record<string, string | undefined> = {},
+      history: INotionTicketStatusHistoryService = new NotionTicketStatusHistoryService(
+        historyRepo,
+      ),
     ): NotionGitService {
-      return new NotionGitService(ticketRepo, api, maps, makeConfig(config));
+      return new NotionGitService(
+        ticketRepo,
+        api,
+        maps,
+        history,
+        makeConfig(config),
+      );
     }
 
     it('updates a locally mirrored ticket using the default dev -> Develop mapping', async () => {
@@ -472,7 +495,10 @@ describe('notion git sync', () => {
     it('reports unchanged pages without stopping and still updates the mirror', async () => {
       await ticketRepo.save(makeTicket());
       const { api, updateStatus } = makeApi();
-      updateStatus.mockResolvedValueOnce('unchanged');
+      updateStatus.mockResolvedValueOnce({
+        outcome: 'unchanged',
+        previousStatus: 'Develop',
+      });
       const svc = makeService(api);
       const payload = pushPayload('acme/web', 'dev', ['MLS-123']);
 
@@ -490,9 +516,9 @@ describe('notion git sync', () => {
       const pageB = 'bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb';
       const { api, updateStatus } = makeApi();
       updateStatus.mockImplementation(
-        async (pageId: string): Promise<'updated' | 'unchanged'> => {
+        async (pageId: string): Promise<NotionStatusUpdateResult> => {
           if (pageId === pageA) throw new Error('Notion 500');
-          return 'updated';
+          return { outcome: 'updated', previousStatus: 'Open' };
         },
       );
       const svc = makeService(api);
@@ -526,6 +552,64 @@ describe('notion git sync', () => {
       expect(updateStatus).toHaveBeenCalledWith(
         'page-1',
         'Ticket Status',
+        'Develop',
+      );
+    });
+
+    it('records Gitea-driven status changes in history', async () => {
+      await ticketRepo.save(makeTicket());
+      const { api } = makeApi();
+      const svc = makeService(api);
+      const payload = pushPayload('Acme/Web', 'dev', ['feat(MLS-123): fix']);
+
+      await svc.handle(payload, raw(payload));
+
+      const rows = await historyRepo.find();
+      expect(rows).toHaveLength(1);
+      expect(rows[0]).toMatchObject({
+        ticketId: 'page-1',
+        project: 'MLS',
+        title: 'MLS-123 Fix login',
+        fromStatus: 'Open',
+        toStatus: 'Develop',
+        source: 'gitea',
+        repo: 'acme/web',
+        branch: 'dev',
+      });
+    });
+
+    it('does not record history when the Notion status is already the target', async () => {
+      await ticketRepo.save(makeTicket());
+      const { api, updateStatus } = makeApi();
+      updateStatus.mockResolvedValueOnce({
+        outcome: 'unchanged',
+        previousStatus: 'Develop',
+      });
+      const svc = makeService(api);
+      const payload = pushPayload('acme/web', 'dev', ['MLS-123']);
+
+      await svc.handle(payload, raw(payload));
+
+      expect(await historyRepo.count()).toBe(0);
+    });
+
+    it('does not fail the sync when recording history fails', async () => {
+      await ticketRepo.save(makeTicket());
+      const { api } = makeApi();
+      const history: INotionTicketStatusHistoryService = {
+        record: async () => {
+          throw new Error('db down');
+        },
+        listChanges: async () => [],
+      };
+      const svc = makeService(api, {}, history);
+      const payload = pushPayload('acme/web', 'dev', ['MLS-123']);
+
+      const summary = await svc.handle(payload, raw(payload));
+
+      expect(summary.updated).toEqual(['page-1']);
+      expect(summary.failed).toEqual([]);
+      expect((await ticketRepo.findOneBy({ id: 'page-1' }))?.status).toBe(
         'Develop',
       );
     });
@@ -633,6 +717,7 @@ describe('notion git sync', () => {
         {
           id: 'p1',
           properties: {
+            Title: { type: 'title', title: [{ plain_text: 'Fix login' }] },
             Status: { type: 'status', status: { name: 'Open' } },
           },
         },
@@ -640,7 +725,11 @@ describe('notion git sync', () => {
       ]);
       const outcome = await api.updateStatus('p1', 'Status', 'Production');
 
-      expect(outcome).toBe('updated');
+      expect(outcome).toEqual({
+        outcome: 'updated',
+        previousStatus: 'Open',
+        title: 'Fix login',
+      });
       expect(calls).toHaveLength(2);
       expect(calls[0].method).toBe('get');
       expect(calls[0].url).toBe('https://api.notion.com/v1/pages/p1');
@@ -680,9 +769,11 @@ describe('notion git sync', () => {
           },
         },
       ]);
-      expect(await api.updateStatus('p1', 'Status', 'Develop')).toBe(
-        'unchanged',
-      );
+      expect(await api.updateStatus('p1', 'Status', 'Develop')).toEqual({
+        outcome: 'unchanged',
+        previousStatus: 'Develop',
+        title: undefined,
+      });
       expect(calls).toHaveLength(1);
     });
 

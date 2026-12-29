@@ -13,6 +13,8 @@ import { NotionGitService } from './notion-git.service.js';
 import { NotionReceiverEntity } from './notion-receiver.entity.js';
 import { NotionSettingsService } from './notion-settings.service.js';
 import { NotionTicketEntity } from './notion-ticket.entity.js';
+import { NotionTicketStatusChangeEntity } from './notion-ticket-status-change.entity.js';
+import { NotionTicketStatusHistoryService } from './notion-ticket-status-history.service.js';
 import { NotionWebhookController } from './notion.webhook.controller.js';
 import { NotionWebhookService } from './notion.webhook.service.js';
 
@@ -23,6 +25,7 @@ import { NotionWebhookService } from './notion.webhook.service.js';
       NotionTicketEntity,
       NotionReceiverEntity,
       NotionGitMappingEntity,
+      NotionTicketStatusChangeEntity,
     ]),
   ],
   controllers: [NotionWebhookController, NotionGitController],
@@ -32,11 +35,12 @@ import { NotionWebhookService } from './notion.webhook.service.js';
     NotionSettingsService,
     NotionGitMapService,
     NotionGitService,
+    NotionTicketStatusHistoryService,
     NotionWebhookService,
     NotionDigestService,
     NotionDigestCron,
     NotionCommands,
   ],
-  exports: [NotionDigestService],
+  exports: [NotionDigestService, NotionTicketStatusHistoryService],
 })
 export class NotionModule {}
